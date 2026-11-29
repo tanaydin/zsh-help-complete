@@ -33,10 +33,33 @@ cat > $tmp/files/localtool <<'X'
 echo "  --basic                 basic option"
 [ "$1" = -hh ] && echo "  --advanced              advanced option"
 X
+cat > $tmp/bin/fakemv <<'X'
+#!/bin/sh
+echo "      --backup[=CONTROL]       make a backup"
+echo "  -v, --verbose                explain what is being done"
+X
+cat > $tmp/bin/fakegood <<X
+#!/bin/sh
+touch $tmp/RAN_GOOD; echo "  --from-help"
+X
+# Own completions: fakemv copies the bug in zsh 5.9's _mv ("--backup=" takes a
+# separate argument, so "--backup --" finds nothing); fakegood works.
+cat > $tmp/comp.zsh <<'X'
+_fakemv() { _arguments '--backup=[make a backup]: : _values "backup type" none simple' '--verbose[explain]' }
+compdef _fakemv fakemv
+compdef '_arguments "--good[own completion]"' fakegood
+X
+printf '#!/bin/sh\necho "  --old-opt   old option"\n' > $tmp/bin/fakever
+printf '#!/bin/sh\necho "  --new-opt   new option"\n' > $tmp/fakever.v2
+cat > $tmp/bin/fakecount <<X
+#!/bin/sh
+echo run >> $tmp/count; echo "  --counted   counted option"
+X
 chmod +x $tmp/bin/* $tmp/files/localtool
 
 pass=0 fail=0
 # $1: load plugin (1/0)  $2: line to type  $3: seconds to wait  $4: extra setup
+# $5: optional first step, typed and completed (output kept) before $2
 # -> puts the output in $out
 complete_line() {
   zpty z "env -i HOME=$tmp PATH=$tmp/bin:/usr/bin:/bin TERM=dumb zsh -f -i"
@@ -46,8 +69,14 @@ complete_line() {
   [[ -n $4 ]] && zpty -w z "$4"
   zpty -w z "print SETUP_DONE"
   local junk; zpty -r -t z junk '*SETUP_DONE*SETUP_DONE*' 
+  out=; local chunk deadline
+  if [[ -n $5 ]]; then
+    zpty -w -n z "$5"$'\t'
+    deadline=$(( SECONDS + 3 ))
+    while (( SECONDS < deadline )); do zpty -r -t z chunk && out+=$chunk || sleep 0.2; done
+  fi
   zpty -w -n z "$2"$'\t'
-  out=; local chunk deadline=$(( SECONDS + ${3:-6} ))
+  deadline=$(( SECONDS + ${3:-6} ))
   while (( SECONDS < deadline )); do
     zpty -r -t z chunk && out+=$chunk || sleep 0.2
   done
@@ -82,11 +111,40 @@ check "help-options style limits the flags tried" $(( ! ${out[(I)*localtool --ad
 complete_line 1 './localtool --ba' 6 "zstyle ':zhc:*' allow-paths no"
 check "allow-paths no: executable given by path is not run" $(( ! ${out[(I)*localtool --basic*]} ))
 
+complete_line 1 'fakemv --backup --' 6 "source $tmp/comp.zsh"
+check "own completion finds nothing: options read from help (fakemv --backup --)" $(( ${out[(I)*fakemv --backup --verbose*]} ))
+
+complete_line 1 'fakemv --backup --' 6 "source $tmp/comp.zsh; zstyle ':zhc:*' fallback no"
+check "fallback no: own completion is left alone" $(( ! ${out[(I)*fakemv --backup --verbose*]} ))
+
+complete_line 1 'fakegood --' 6 "source $tmp/comp.zsh"
+[[ ! -e $tmp/RAN_GOOD && ${out[(I)*fakegood --good*]} -gt 0 ]]
+check "working own completion is used, command is not run" $(( ! $? ))
+
+if [[ -x /bin/mv || -x /usr/bin/mv ]] && mv --help 2>/dev/null | grep -q -- '--backup\['; then
+  complete_line 1 'mv --backup --verb'
+  check "real mv: --backup --verb completes to --verbose" $(( ${out[(I)*mv --backup --verbose*]} ))
+fi
+
+# Same session: complete, "update" the tool, complete again (no restart)
+complete_line 1 $'\x15'"cp $tmp/fakever.v2 $tmp/bin/fakever; touch -d '+1 hour' $tmp/bin/fakever"$'\n'"fakever --n" 6 "" "fakever --o"
+check "updated tool: new options without restarting the shell" $(( ${out[(I)*fakever --old-opt*]} && ${out[(I)*fakever --new-opt*]} ))
+
+runs() { [[ -r $tmp/count ]] && print ${#${(f)"$(<$tmp/count)"}} || print 0 }
+complete_line 1 'fakecount --cou'; first=$(runs)
+cachefiles() { reply=( $tmp/.cache/zsh-help-complete/*$1(N) ); print $#reply }
+check "help output is kept in a file under ~/.cache" $(( first > 0 && $(cachefiles fakecount) ))
+complete_line 1 'fakecount --cou'
+check "new shell reads options from the file, command not run again" $(( $(runs) == first && ${out[(I)*fakecount --counted*]} ))
+complete_line 1 'fakecount --cou' 6 "zstyle ':zhc:*' cache no"
+check "cache no: command is run again" $(( $(runs) > first && ${out[(I)*fakecount --counted*]} ))
+
 complete_line 1 'fakebroken file_'
 check "non-option word falls back to file completion" $(( ${out[(I)*file_one.txt*]} ))
 
 complete_line 1 'fakehang --' 5
 check "hanging --help times out, shell does not freeze" $(( ! ${out[(I)*--never*]} ))
+check "timed-out result is not kept in a file" $(( ! $(cachefiles fakehang) ))
 
 complete_line 1 'fakedanger --'
 [[ -e $tmp/RAN ]]; check "denylisted command is not run with --help" $?
