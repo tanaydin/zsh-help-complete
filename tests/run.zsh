@@ -253,6 +253,8 @@ zterm=
 # Option values
 complete_line 1 'fakevals --env '
 check "values: argparse choices are offered (--env {staging,production})" $(( ${out[(I)*staging*]} && ${out[(I)*production*]} ))
+complete_line 1 'fakevals --'
+check "values: argparse choices don't spoil the option list (no ',production}')" $(( ${out[(I)*--env*target environment*]} && ! ${out[(I)*production\}*]} ))
 complete_line 1 'fakevals --env=st'
 check "values: --env=st completes to --env=staging" $(( ${out[(I)*fakevals --env=staging*]} ))
 complete_line 1 'fakevals --color al'

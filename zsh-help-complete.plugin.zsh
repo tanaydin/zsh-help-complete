@@ -114,9 +114,12 @@ _zhc_help() {
     # 1. drop lines that break _arguments (see above)
     # 2. "--tag TAG", "--env {a,b}", "--color <WHEN>", "--name string" (Go)
     #    -> "--tag=TAG" etc., so _arguments knows the option takes a value
+    # 3. "--env={a,b}" -> "--env={a|b}": _arguments splits help lines at
+    #    commas ("-h, --help"), which would cut the option in two
     out=$(print -r -- "$out" | command sed -E \
       -e '/(^|[[:space:],])--?[[:alnum:]][[:alnum:]_-]*\[[^=]/d' \
-      -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/')
+      -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/' \
+      -e ':a' -e 's/(--[[:alnum:]][[:alnum:]_-]*=\{[^},]*),/\1|/' -e 'ta')
     lines=( ${(M)${(f)out}:#[[:space:]]#-*} ); n=$#lines
     (( n > max )) && { max=n; best=$out }
     (( st == 124 || st == 137 )) && { timedout=1; break }   # timed out: don't try the others
@@ -428,7 +431,7 @@ _zhc_options() {
     [[ $l =~ '(--[[:alnum:]][[:alnum:]_-]*)=' ]] || continue   # takes a value
     o=$match[1]
     if [[ $l =~ '=\{([^}]*)\}' ]]; then                      # argparse {a,b}
-      vals=( ${(s:,:)${match[1]//[[:space:]]/}} )
+      vals=( ${(s:|:)${match[1]//[[:space:]]/}} )
     elif [[ $l =~ '\[possible values: ([^]]*)\]' ]]; then    # clap
       vals=( ${(s:,:)${match[1]//[[:space:]]/}} )
     elif [[ $l =~ '\(choices: ([^)]*)\)' ]]; then            # commander
