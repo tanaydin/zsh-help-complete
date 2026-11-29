@@ -10,15 +10,23 @@
 # ':zhc:cmd:<command name>', so ':zhc:*' applies to all and
 # ':zhc:cmd:mytool' to one command:
 #   zstyle ':zhc:*' timeout 5                 # seconds allowed per help call (default 5)
-#   zstyle ':zhc:*' help-options --help -h -hh -help   # help flags to try (default)
-#   zstyle ':zhc:cmd:mytool' help-options -hh # only try -hh for mytool
+#   zstyle ':zhc:*' help-options --help       # help flags to try (default: only --help)
+#   zstyle ':zhc:cmd:mytool' help-options --help -hh   # also try -hh for mytool
 #   zstyle ':zhc:*' denylist rm dd mkfs shutdown   # never run with --help
+#   zstyle ':zhc:*' denylist rm 'mytool deploy'    # entries may name a subcommand
+#   zstyle ':zhc:*' subcommands no            # complete "tool sub --" from "tool --help", not "tool sub --help"
 #   zstyle ':zhc:*' ignore '--foo*'           # option patterns to drop (default none)
 #   zstyle ':zhc:*' allow-paths no            # never run executables given by path (./x)
+#   zstyle ':zhc:*' script-check no           # run scripts even without signs of --help handling
 #   zstyle ':zhc:*' fallback no               # don't step in when a command's own completion finds nothing
 #   zstyle ':zhc:*' cache no                  # don't keep parsed help output in files
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
+#   zstyle ':zhc:*' ask no                    # don't ask before running a program the first time
+#   zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions   # where answers are kept (default)
 #   zstyle ':zhc:*' enabled no                # disable entirely
+#
+# The zhc command manages the answers: zhc allow|deny|forget <command>...,
+# zhc list, zhc clear-cache.
 
 (( $+functions[compdef] )) || { print -u2 "zsh-help-complete: compinit is required"; return 1 }
 
@@ -28,9 +36,16 @@ typeset -ga _zhc_default_denylist=(
   kill killall pkill wipefs fdisk sfdisk parted mkswap swapoff swapon
 )
 
-# Help flags tried in turn; the output listing the most options wins. Some
-# tools show only basic options with --help and the full list with -hh etc.
-typeset -ga _zhc_default_help_options=( --help -h -hh -help )
+# Help flags tried in turn; the output listing the most options wins. Only
+# --help by default: -h means something else for some tools (host, halt...)
+# and -help may be read as -h -e -l -p. Add -hh etc. per command with the
+# help-options style for tools that show the full list only with those.
+typeset -ga _zhc_default_help_options=( --help )
+
+# Signs that a script parses its arguments with a library, which handles
+# --help (also for subcommands) before doing anything. The last one is the
+# wrapper pip writes for console_scripts entry points.
+typeset -g _zhc_arg_libs='(argparse|optparse|click|typer|docopt|commander|yargs|minimist|meow|clap|OptionParser|Getopt::|-script\.pyw)'
 
 # Wraps the help call: stdin closed, with a timeout, and with malformed lines
 # removed before _arguments parses them. A line is dropped when an option is
@@ -40,7 +55,14 @@ typeset -ga _zhc_default_help_options=( --help -h -hh -help )
 # _arguments calls this once per command per session. The result is also kept
 # in a file under cache-dir, so new shells don't run the command again; the
 # file is used only while the executable and the settings are unchanged.
+# Arguments: command [subcommand...] help-flag
 _zhc_run() {
+  _zhc_help "$@"
+  print -r -- "$REPLY"
+}
+
+# Same as _zhc_run, but sets REPLY instead of printing (no subshell needed)
+_zhc_help() {
   setopt localoptions extendedglob
   local t h out best st to key cf dir ctx=":zhc:cmd:${1:t}"
   local -i n max=-1 timedout=0
@@ -54,11 +76,12 @@ _zhc_run() {
     zstyle -s $ctx cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
     _zhc_resolve $1; h=$REPLY
     if [[ -n $h ]]; then
-      _zhc_stamp $h; key="v1|$REPLY|$helps|$t"
+      _zhc_stamp $h; key="v1|$REPLY|$helps|$t|${argv[2,-1]}"
       cf=$dir/${h//\//%}
+      (( $# > 1 )) && cf+="%%${${(j:%%:)argv[2,-1]}//\//%}"   # subcommands
       if [[ -r $cf ]]; then
         cached=( "${(@f)$(<$cf)}" )
-        [[ $cached[1] == $key ]] && { print -rl -- "${(@)cached[2,-1]}"; return }
+        [[ $cached[1] == $key ]] && { REPLY=${(F)cached[2,-1]}; return }
       fi
     fi
   fi
@@ -78,7 +101,7 @@ _zhc_run() {
     (( n > max )) && { max=n; best=$out }
     (( st == 124 || st == 137 )) && { timedout=1; break }   # timed out: don't try the others
   done
-  print -r -- "$best"
+  REPLY=$best
   # A timeout may be transient (cold start), so that result is not kept
   if [[ -n $cf ]] && (( ! timedout )) && command mkdir -p -m 700 $dir 2>/dev/null; then
     { print -r -- $key; print -r -- "$best" } >| $cf.$$ 2>/dev/null \
@@ -102,18 +125,158 @@ _zhc_stamp() {
   REPLY="$st[mtime]|$st[size]|$st[inode]"
 }
 
+# REPLY = how far the executable may be run to get help:
+#   full  "cmd --help" and "cmd sub --help"
+#   top   only "cmd --help" (scripts that dispatch subcommands by hand
+#         would run the subcommand and ignore --help)
+#   none  not at all (a script with no sign of handling --help would just
+#         do its job: ./cleanup.sh --help cleans up)
+# Compiled programs and installed (PATH) non-shell scripts get full; shell
+# scripts at most top; scripts given by path need a sign of --help handling.
+# $1: resolved file  $2: 1 if the command was given by path
+typeset -gA _zhc_trust_cache
+_zhc_trust() {
+  setopt localoptions extendedglob
+  local file=$1 stamp body first
+  local -i bypath=$2
+  REPLY=full
+  [[ -n $file ]] || return
+  _zhc_stamp $file; stamp="$REPLY|$bypath"
+  if [[ ${_zhc_trust_cache[$file]%|*} == $stamp ]]; then
+    REPLY=${_zhc_trust_cache[$file]##*|}; return
+  fi
+  REPLY=full
+  zmodload -F zsh/system b:sysread 2>/dev/null
+  { sysread -s 262144 body } < $file 2>/dev/null   # the first 256 KB is enough
+  if [[ $body == '#!'* ]]; then
+    first=${body%%$'\n'*}
+    if [[ $first == (#i)*[/[:space:]](ba|da|k|a|z|fi|)sh([[:space:]]*|) ]]; then
+      # shell script: argument handling is hand written
+      if [[ $body == (#i)*(--help|usage|getopt)* || $body == *exec*'"$@"'* ]]; then
+        REPLY=top
+      else
+        REPLY=none
+      fi
+    elif [[ $body == *${~_zhc_arg_libs}* ]]; then
+      REPLY=full
+    elif (( bypath )); then
+      [[ $body == (#i)*(--help|usage)* ]] && REPLY=top || REPLY=none
+    fi
+  fi
+  _zhc_trust_cache[$file]="$stamp|$REPLY"
+}
+
+# Asking before a program is run for the first time. Answers are kept in the
+# decisions file, one per line: "allow<TAB>stamp<TAB>path" or
+# "deny<TAB>-<TAB>path". An "allow" counts only while the file has the same
+# stamp: if the program changed since, the user is asked again.
+typeset -gA _zhc_session_ok _zhc_session_no
+
+# REPLY = the decisions file
+_zhc_decisions_file() {
+  zstyle -s ':zhc:' decisions-file REPLY \
+    || REPLY=${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete/decisions
+  REPLY=${~REPLY}
+}
+
+# Records a decision for a file (action: allow, deny, or forget to remove it)
+_zhc_record() {
+  local action=$1 stamp=$2 file=$3 df line
+  local -a keep
+  _zhc_decisions_file; df=$REPLY
+  if [[ -r $df ]]; then
+    for line in "${(@f)$(<$df)}"; do
+      [[ ${line##*$'\t'} == $file || -z $line ]] || keep+=( "$line" )
+    done
+  fi
+  [[ $action == forget ]] || keep+=( "$action"$'\t'"$stamp"$'\t'"$file" )
+  command mkdir -p -m 700 ${df:h} 2>/dev/null
+  print -rl -- $keep >| $df.$$ && command mv -f $df.$$ $df
+}
+
+# Returns 0 when the program may be run. Asks the user the first time, and
+# again when the program changed since it was allowed.
+# $1: resolved file  $2: the command as typed  $3: zstyle context
+_zhc_allowed() {
+  local file=$1 show=$2 ctx=$3 stamp line df key msg
+  local -i changed=0
+  local -a f
+  zstyle -T $ctx ask || return 0
+  [[ -n $file ]] || return 1   # unknown program: never run without asking
+  _zhc_stamp $file; stamp=$REPLY
+  [[ ${_zhc_session_ok[$file]} == $stamp ]] && return 0
+  (( ${+_zhc_session_no[$file]} )) && return 1
+  _zhc_decisions_file; df=$REPLY
+  if [[ -r $df ]]; then
+    for line in "${(@f)$(<$df)}"; do
+      f=( "${(@ps:\t:)line}" )
+      [[ $f[3] == $file ]] || continue
+      [[ $f[1] == deny ]] && return 1
+      [[ $f[1] == allow && $f[2] == $stamp ]] && return 0
+      changed=1
+    done
+  fi
+  show="\"$show --help\""
+  [[ ${~2} == $file ]] || show+=" ($file)"
+  if (( changed )); then
+    msg="zsh-help-complete: $file CHANGED since you allowed it. Run $show to read its options?"
+  else
+    msg="zsh-help-complete: run $show to read its options?"
+  fi
+  zle -R "$msg  [y]es  [o]nce  [n]ot now  ne[v]er"
+  read -k key || key=n
+  zle -R ''
+  case $key in
+    [yY]) _zhc_record allow "$stamp" $file; return 0 ;;
+    [oO]) _zhc_session_ok[$file]=$stamp; return 0 ;;
+    [vV]) _zhc_record deny - $file; return 1 ;;
+    *)    _zhc_session_no[$file]=1; return 1 ;;   # incl. a second Tab
+  esac
+}
+
+# zhc allow|deny|forget <command>...  zhc list  zhc clear-cache
+zhc() {
+  local action=$1 c dir; shift
+  case $action in
+    allow|deny|forget)
+      (( $# )) || { print -u2 "usage: zhc $action <command>..."; return 2 }
+      for c; do
+        _zhc_resolve ${~c}
+        [[ -n $REPLY ]] || { print -u2 "zhc: $c: not found"; continue }
+        local file=$REPLY
+        _zhc_stamp $file
+        [[ $action == allow ]] || REPLY=-
+        _zhc_record $action "$REPLY" $file
+        unset "_zhc_session_ok[$file]" "_zhc_session_no[$file]"
+        print -r -- "$action: $file"
+      done ;;
+    list)
+      _zhc_decisions_file
+      [[ -r $REPLY ]] && print -rl -- ${${(f)"$(<$REPLY)"}/$'\t'*$'\t'/  } ;;
+    clear-cache)
+      zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
+      command rm -rf -- ${~dir} && print "removed ${~dir}" ;;
+    *)
+      print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc list  |  zhc clear-cache"
+      return 2 ;;
+  esac
+}
+
 # Completes the options of words[1] from its help output. Returns non-zero
 # when the plugin does not apply (disabled, denylisted, not an option word...)
 # or nothing was suggested.
 _zhc_options() {
-  local cmd=${words[1]} enabled allow_paths path_cmd
+  setopt localoptions extendedglob
+  local cmd=${words[1]} enabled allow_paths subcommands path_cmd w trust=full
   local ctx=":zhc:cmd:${cmd:t}"
-  local -a deny ignore
+  local -a deny ignore subs owords
+  local -i i ocur ret
 
   zstyle -s $ctx enabled enabled || enabled=yes
   zstyle -a $ctx denylist deny || deny=( $_zhc_default_denylist )
   zstyle -a $ctx ignore ignore || ignore=()
   zstyle -s $ctx allow-paths allow_paths || allow_paths=yes
+  zstyle -s $ctx subcommands subcommands || subcommands=yes
   path_cmd=${~cmd} 2>/dev/null
 
   [[ $enabled == (yes|true|on|1) && $PREFIX == -* && -n $cmd ]] || return 1
@@ -122,13 +285,50 @@ _zhc_options() {
     || [[ $allow_paths == (yes|true|on|1) && $path_cmd == */* && -f $path_cmd && -x $path_cmd ]] \
     || return 1
 
+  if zstyle -T $ctx script-check; then
+    _zhc_resolve $path_cmd
+    _zhc_trust "$REPLY" $(( ${#${(M)cmd:#*/*}} > 0 ))
+    trust=$REPLY
+  fi
+  [[ $trust == none ]] && return 1
+  _zhc_resolve $path_cmd
+  _zhc_allowed "$REPLY" "$cmd" $ctx || return 1
+
+  # Subcommands: words right after the command (up to 3 levels) that its
+  # help output lists at the start of an indented line, like
+  # "  build    Compile the project". Other words are ordinary arguments.
+  if [[ $subcommands == (yes|true|on|1) && $trust == full ]]; then
+    for (( i = 2; i < CURRENT && $#subs < 3; i++ )); do
+      w=${(Q)words[i]}
+      [[ $w == [[:alnum:]][[:alnum:]_.:-]# ]] || break
+      _zhc_help $path_cmd $subs --help
+      (( ${${(f)REPLY}[(I)[[:space:]]##${(b)w}([[:space:],:]*|)]} )) || break
+      subs+=( $w )
+      # A denylist entry may name a subcommand: 'mytool deploy'
+      (( ${deny[(Ie)${cmd:t} ${(j: :)subs}]} == 0 )) || return 1
+    done
+  fi
+
   local -a iargs
   local p
   for p in $ignore; do iargs+=( -i "$p" ); done
-  _zhc_check_cache "$path_cmd" "$ctx" "$ignore"
+
+  # Complete as if "cmd sub" were the command: _call_program evals the help
+  # call, so it runs "cmd sub --help", and _arguments keeps a separate cache
+  # for it. words and CURRENT are restored afterwards for later completers.
+  if (( $#subs )); then
+    owords=( "${words[@]}" ); ocur=$CURRENT
+    words=( "$words[1] ${(j: :)${(@q)subs}}" "${(@)words[$#subs+2,-1]}" )
+    (( CURRENT -= $#subs ))
+  fi
+  _zhc_check_cache "$path_cmd${subs:+ ${(j: :)${(@q)subs}}}" "$ctx" "$ignore" "$path_cmd"
   # Non-option words: files etc. This spec must come before "--": after it,
   # "pattern:descr:action" would give every option a mandatory argument.
-  _arguments -s '*:arg: _default' -- "${iargs[@]}"
+  _arguments -s '*:arg: _default' -- "${iargs[@]}"; ret=$?
+  if (( $#subs )); then
+    words=( "${owords[@]}" ); CURRENT=$ocur
+  fi
+  return ret
 }
 
 # _arguments keeps parsed options in $_args_cache_<command> for the whole
@@ -144,7 +344,7 @@ _zhc_check_cache() {
   name=${name//[^a-zA-Z0-9_]/_}
   zstyle -a $ctx help-options helps || helps=( $_zhc_default_help_options )
   zstyle -s $ctx timeout t || t=5
-  _zhc_resolve $1; _zhc_stamp $REPLY
+  _zhc_resolve $4; _zhc_stamp $REPLY
   key="$REPLY|$helps|$t|$3"
   if [[ ${_zhc_cache_keys[$name]} != $key ]]; then
     unset $name 2>/dev/null

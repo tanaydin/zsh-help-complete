@@ -1,5 +1,6 @@
 # Shell setup for the demo recording (assets/demo.tape)
 autoload -U compinit && compinit -u
 source $ZHC_ROOT/zsh-help-complete.plugin.zsh
+zstyle ':zhc:*' ask no   # the recording shows completion, not the first-run question
 zstyle ':completion:*:descriptions' format '%F{yellow}%d%f'
 PROMPT='%F{cyan}~/project%f %F{magenta}❯%f '
