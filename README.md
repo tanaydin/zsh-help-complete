@@ -7,6 +7,8 @@ definition of its own. Pressing Tab on a word starting with `-` reads the
 command's help output and suggests its options; if there are no
 suggestions, zsh falls back to its normal behavior (file/directory completion).
 
+![Demo: Tab completes the options of a Python script and of mv --backup](assets/demo.gif)
+
 ```
 $ claude --sys<Tab>
 --system-prompt   --system-prompt-snapshot
@@ -110,6 +112,11 @@ Tab on `./script --` in a directory you don't trust (a fresh clone, a
 downloads folder) executes that script. If that worries you, set
 `zstyle ':zhc:*' allow-paths no` so only commands found in `PATH` are run, and
 extend the `denylist` for tools that ignore `--help`.
+
+## Demo
+
+The GIF above is recorded with [vhs](https://github.com/charmbracelet/vhs)
+(needs `vhs` and `ttyd`): run `vhs assets/demo.tape` from the repo root.
 
 ## Tests
 
