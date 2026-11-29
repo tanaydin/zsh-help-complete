@@ -55,7 +55,7 @@ cat > $tmp/bin/fakecount <<X
 #!/bin/sh
 echo run >> $tmp/count; echo "  --counted   counted option"
 X
-chmod +x $tmp/bin/* $tmp/files/localtool
+chmod +x $tmp/bin/* $tmp/files/localtool $tmp/fakever.v2
 
 pass=0 fail=0
 # $1: load plugin (1/0)  $2: line to type  $3: seconds to wait  $4: extra setup
@@ -127,7 +127,7 @@ if [[ -x /bin/mv || -x /usr/bin/mv ]] && mv --help 2>/dev/null | grep -q -- '--b
 fi
 
 # Same session: complete, "update" the tool, complete again (no restart)
-complete_line 1 $'\x15'"cp $tmp/fakever.v2 $tmp/bin/fakever; touch -d '+1 hour' $tmp/bin/fakever"$'\n'"fakever --n" 6 "" "fakever --o"
+complete_line 1 $'\x15'"command mv -f $tmp/fakever.v2 $tmp/bin/fakever"$'\n'"fakever --n" 6 "" "fakever --o"
 check "updated tool: new options without restarting the shell" $(( ${out[(I)*fakever --old-opt*]} && ${out[(I)*fakever --new-opt*]} ))
 
 runs() { [[ -r $tmp/count ]] && print ${#${(f)"$(<$tmp/count)"}} || print 0 }

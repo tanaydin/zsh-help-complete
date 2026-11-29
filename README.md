@@ -1,5 +1,7 @@
 # zsh-help-complete
 
+[![test](https://github.com/tanaydin/zsh-help-complete/actions/workflows/test.yml/badge.svg)](https://github.com/tanaydin/zsh-help-complete/actions/workflows/test.yml)
+
 Tab completion of options for **every** command that has no completion
 definition of its own. Pressing Tab on a word starting with `-` reads the
 command's help output and suggests its options; if there are no
