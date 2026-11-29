@@ -96,6 +96,9 @@ check "--alpha is suggested despite malformed help lines" $(( ${out[(I)*fakebrok
 complete_line 1 'fakebroken --gam'$'\t'
 check "option sharing a name with a malformed line is kept (--gamma)" $(( ${out[(I)*third option*]} && ${out[(I)*fourth option*]} ))
 
+complete_line 1 'fakebroken --alpha --be'
+check "second option after a flag is completed (fakebroken --alpha --be)" $(( ${out[(I)*fakebroken --alpha --beta*]} ))
+
 complete_line 1 'fakebroken --col'
 check "GNU style --color[=WHEN] is kept" $(( ${out[(I)*fakebroken --color*]} ))
 

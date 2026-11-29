@@ -126,7 +126,9 @@ _zhc_options() {
   local p
   for p in $ignore; do iargs+=( -i "$p" ); done
   _zhc_check_cache "$path_cmd" "$ctx" "$ignore"
-  _arguments -s -- "${iargs[@]}" '*:arg: _default'
+  # Non-option words: files etc. This spec must come before "--": after it,
+  # "pattern:descr:action" would give every option a mandatory argument.
+  _arguments -s '*:arg: _default' -- "${iargs[@]}"
 }
 
 # _arguments keeps parsed options in $_args_cache_<command> for the whole
