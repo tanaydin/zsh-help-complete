@@ -15,7 +15,7 @@ suggestions, zsh falls back to its normal behavior (file/directory completion).
 > program changed since you allowed it. Read [Safety](#safety) before turning
 > that off.
 
-![Demo: Tab completes the options of a Python script and of mv --backup](assets/demo.gif)
+![Demo: Tab completes a Python script's subcommands, options and option values, and mv --backup](assets/demo.gif)
 
 ```
 $ claude --sys<Tab>

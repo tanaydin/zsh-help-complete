@@ -11,7 +11,7 @@ Set Theme "Catppuccin Mocha"
 Set TypingSpeed 70ms
 
 Hide
-Type "export ZHC_ROOT=$PWD ZDOTDIR=$(mktemp -d); export XDG_CACHE_HOME=$ZDOTDIR/cache; cp assets/demo/zshrc $ZDOTDIR/.zshrc; cp assets/demo/deploy.py $ZDOTDIR/; cd $ZDOTDIR; exec zsh" Enter
+Type "export ZHC_ROOT=$PWD ZDOTDIR=$(mktemp -d); export XDG_CACHE_HOME=$ZDOTDIR/.cache; cp assets/demo/zshrc $ZDOTDIR/.zshrc; cp assets/demo/deploy.py $ZDOTDIR/; cd $ZDOTDIR; exec zsh" Enter
 Sleep 1.5s
 Type "clear" Enter
 Sleep 300ms
