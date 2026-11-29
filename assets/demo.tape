@@ -17,19 +17,33 @@ Type "clear" Enter
 Sleep 300ms
 Show
 
-# Your own script: options come from its --help output
-Type "./deploy.py --"
-Sleep 600ms
+# Your own script: subcommands, options and values come from its --help
+Type "./deploy.py "
+Sleep 500ms
 Tab
 Sleep 2.5s
-Type "dr"
+Type "ru"
 Sleep 300ms
 Tab
-Sleep 800ms
-Type "--ver"
+Sleep 600ms
+Type "--"
 Sleep 300ms
 Tab
-Sleep 1s
+Sleep 2s
+Type "e"
+Sleep 300ms
+Tab
+Sleep 500ms
+Tab
+Sleep 2s
+Type "p"
+Sleep 300ms
+Tab
+Sleep 700ms
+Type "--dr"
+Sleep 300ms
+Tab
+Sleep 900ms
 Enter
 Sleep 1.8s
 
