@@ -21,6 +21,7 @@
 #   zstyle ':zhc:*' fallback no               # don't step in when a command's own completion finds nothing
 #   zstyle ':zhc:*' cache no                  # don't keep parsed help output in files
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
+#   zstyle ':zhc:*' sandbox yes               # run help read-only, without network (bwrap / sandbox-exec)
 #   zstyle ':zhc:*' ask no                    # don't ask before running a program the first time
 #   zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions   # where answers are kept (default)
 #   zstyle ':zhc:*' enabled no                # disable entirely
@@ -61,51 +62,87 @@ _zhc_run() {
   print -r -- "$REPLY"
 }
 
-# Same as _zhc_run, but sets REPLY instead of printing (no subshell needed)
+# Same as _zhc_run, but sets REPLY instead of printing (no subshell needed).
+# Returns 1 when the program was not run (sandbox requested but unavailable).
+typeset -g _zhc_memo_key _zhc_memo_text
 _zhc_help() {
   setopt localoptions extendedglob
-  local t h out best st to key cf dir ctx=":zhc:cmd:${1:t}"
+  local t h out best st to key cf dir sb ctx=":zhc:cmd:${1:t}"
   local -i n max=-1 timedout=0
-  local -a helps lines cached
+  local -a helps lines cached pre
   zstyle -s $ctx timeout t || t=5
   zstyle -a $ctx help-options helps || helps=( $_zhc_default_help_options )
+  zstyle -s $ctx sandbox sb || sb=no
   [[ $argv[-1] == --help ]] || helps=( $argv[-1] )
   argv[-1]=()
 
-  if zstyle -T $ctx cache; then
+  _zhc_resolve $1; h=$REPLY
+  _zhc_stamp $h
+  key="v2|$h|$REPLY|$helps|$t|$sb|${argv[2,-1]}"
+  # The same help is wanted twice per Tab (by _zhc_options and _arguments)
+  [[ $key == $_zhc_memo_key ]] && { REPLY=$_zhc_memo_text; return 0 }
+
+  if [[ -n $h ]] && zstyle -T $ctx cache; then
     zstyle -s $ctx cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
-    _zhc_resolve $1; h=$REPLY
-    if [[ -n $h ]]; then
-      _zhc_stamp $h; key="v1|$REPLY|$helps|$t|${argv[2,-1]}"
-      cf=$dir/${h//\//%}
-      (( $# > 1 )) && cf+="%%${${(j:%%:)argv[2,-1]}//\//%}"   # subcommands
-      if [[ -r $cf ]]; then
-        cached=( "${(@f)$(<$cf)}" )
-        [[ $cached[1] == $key ]] && { REPLY=${(F)cached[2,-1]}; return }
+    dir=${~dir}
+    cf=$dir/${h//\//%}
+    (( $# > 1 )) && cf+="%%${${(j:%%:)argv[2,-1]}//\//%}"   # subcommands
+    if [[ -r $cf ]]; then
+      cached=( "${(@f)$(<$cf)}" )
+      if [[ $cached[1] == $key ]]; then
+        REPLY=${(F)cached[2,-1]}
+        _zhc_memo_key=$key _zhc_memo_text=$REPLY
+        return 0
       fi
     fi
   fi
 
+  if [[ $sb == (yes|true|on|1) ]]; then
+    _zhc_sandbox || { REPLY=; return 1 }
+    pre=( $reply )
+  fi
   # GNU timeout; on macOS it comes from Homebrew coreutils as gtimeout
   if (( $+commands[timeout] )); then to=timeout
   elif (( $+commands[gtimeout] )); then to=gtimeout
   fi
   for h in $helps; do
     if [[ -n $to ]]; then
-      out=$($to -k 1 "$t" "$@" $h </dev/null 2>&1); st=$?
+      out=$($to -k 1 "$t" $pre "$@" $h </dev/null 2>&1); st=$?
     else
-      out=$("$@" $h </dev/null 2>&1); st=$?
+      out=$($pre "$@" $h </dev/null 2>&1); st=$?
     fi
-    out=$(print -r -- "$out" | command sed -E '/(^|[[:space:],])--?[[:alnum:]][[:alnum:]_-]*\[[^=]/d')
+    # 1. drop lines that break _arguments (see above)
+    # 2. "--tag TAG", "--env {a,b}", "--color <WHEN>", "--name string" (Go)
+    #    -> "--tag=TAG" etc., so _arguments knows the option takes a value
+    out=$(print -r -- "$out" | command sed -E \
+      -e '/(^|[[:space:],])--?[[:alnum:]][[:alnum:]_-]*\[[^=]/d' \
+      -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/')
     lines=( ${(M)${(f)out}:#[[:space:]]#-*} ); n=$#lines
     (( n > max )) && { max=n; best=$out }
     (( st == 124 || st == 137 )) && { timedout=1; break }   # timed out: don't try the others
   done
   REPLY=$best
+  (( timedout )) && return 0
+  _zhc_memo_key=$key _zhc_memo_text=$REPLY
   # A timeout may be transient (cold start), so that result is not kept
-  if [[ -n $cf ]] && (( ! timedout )) && command mkdir -p -m 700 $dir 2>/dev/null; then
+  if [[ -n $cf ]] && command mkdir -p -m 700 $dir 2>/dev/null; then
     { print -r -- $key; print -r -- "$best" } >| $cf.$$ 2>/dev/null \
       && command mv -f $cf.$$ $cf 2>/dev/null
+  fi
+  return 0
+}
+
+# reply = command prefix that runs a program read-only and without network:
+# bubblewrap on Linux, sandbox-exec on macOS. Returns 1 if neither works.
+_zhc_sandbox() {
+  reply=()
+  if (( $+commands[bwrap] )); then
+    reply=( bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net
+            --die-with-parent --new-session -- )
+  elif (( $+commands[sandbox-exec] )); then
+    reply=( sandbox-exec -p '(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))' )
+  else
+    return 1
   fi
 }
 
@@ -197,6 +234,7 @@ _zhc_record() {
 # Returns 0 when the program may be run. Asks the user the first time, and
 # again when the program changed since it was allowed.
 # $1: resolved file  $2: the command as typed  $3: zstyle context
+# $4: 1 = don't ask, only say whether it was allowed before
 _zhc_allowed() {
   local file=$1 show=$2 ctx=$3 stamp line df key msg
   local -i changed=0
@@ -216,6 +254,7 @@ _zhc_allowed() {
       changed=1
     done
   fi
+  (( $4 )) && return 1
   show="\"$show --help\""
   [[ ${~2} == $file ]] || show+=" ($file)"
   if (( changed )); then
@@ -262,6 +301,49 @@ zhc() {
   esac
 }
 
+# reply = "name:description" for each subcommand a help text lists, in
+# sections like "Commands:", "Available Commands:" or argparse's
+# "positional arguments:" with a "{a,b}" line. _zhc_names = names and
+# aliases ("run, r", "update|upgrade"). Only lines with the indentation of
+# the first entry count, so wrapped descriptions are not taken as names.
+typeset -ga _zhc_names
+_zhc_commands() {
+  setopt localoptions extendedglob
+  local line ind
+  local -i in=0
+  reply=() _zhc_names=()
+  for line in "${(@f)1}"; do
+    if [[ $line == [^[:space:]]* ]]; then   # a header ends the section
+      if [[ $line == (#i)(*command*|positional arguments):[[:space:]]# ]]; then
+        [[ $line == (#i)positional* ]] && in=2 || in=1
+        ind=
+      else
+        in=0
+      fi
+      continue
+    fi
+    (( in )) || continue
+    [[ $line == [[:space:]]##\{*\}* ]] && { in=1; continue }   # argparse "{a,b}"
+    (( in == 1 )) || continue
+    [[ $line =~ '^([[:space:]]+)([[:alnum:]][[:alnum:]_.:-]*)(((, ?|\|)[[:alnum:]][[:alnum:]_.:-]*)*)( [<[][^ ]*)*([[:space:]]{2,}(.*))?$' ]] || continue
+    [[ -z $ind ]] && ind=$match[1]
+    [[ $match[1] == $ind ]] || continue
+    reply+=( "${match[2]//:/\\:}:${match[8]}" )
+    _zhc_names+=( $match[2] ${(s:,:)${${match[3]//[[:space:]]/}//|/,}} )
+  done
+}
+
+# Action for non-option words: right after the command (or subcommand) its
+# subcommands, then files etc. zhc_cmds comes from _zhc_options.
+_zhc_args() {
+  local ret=1
+  if (( CURRENT == 2 && $#zhc_cmds )); then
+    _describe -t commands command zhc_cmds && ret=0
+  fi
+  _default && ret=0
+  return ret
+}
+
 # Completes the options of words[1] from its help output. Returns non-zero
 # when the plugin does not apply (disabled, denylisted, not an option word...)
 # or nothing was suggested.
@@ -269,8 +351,8 @@ _zhc_options() {
   setopt localoptions extendedglob
   local cmd=${words[1]} enabled allow_paths subcommands path_cmd w trust=full
   local ctx=":zhc:cmd:${cmd:t}"
-  local -a deny ignore subs owords
-  local -i i ocur ret
+  local -a deny ignore subs owords zhc_cmds vargs
+  local -i i ocur ret noask
 
   zstyle -s $ctx enabled enabled || enabled=yes
   zstyle -a $ctx denylist deny || deny=( $_zhc_default_denylist )
@@ -279,7 +361,11 @@ _zhc_options() {
   zstyle -s $ctx subcommands subcommands || subcommands=yes
   path_cmd=${~cmd} 2>/dev/null
 
-  [[ $enabled == (yes|true|on|1) && $PREFIX == -* && -n $cmd ]] || return 1
+  [[ $enabled == (yes|true|on|1) && -n $cmd ]] || return 1
+  # Only option words may ask; other words (subcommand names, values) use
+  # the help only of programs allowed before, so "tool <Tab>" for a file
+  # never asks
+  [[ $PREFIX == -* ]] || noask=1
   (( ${deny[(Ie)${cmd:t}]} == 0 )) || return 1
   (( $+commands[$cmd] )) \
     || [[ $allow_paths == (yes|true|on|1) && $path_cmd == */* && -f $path_cmd && -x $path_cmd ]] \
@@ -291,18 +377,23 @@ _zhc_options() {
     trust=$REPLY
   fi
   [[ $trust == none ]] && return 1
+  if zstyle -t $ctx sandbox && ! _zhc_sandbox; then
+    _message -r "zsh-help-complete: sandbox is on, but neither bwrap nor sandbox-exec was found: not running $cmd"
+    return 1
+  fi
   _zhc_resolve $path_cmd
-  _zhc_allowed "$REPLY" "$cmd" $ctx || return 1
+  _zhc_allowed "$REPLY" "$cmd" $ctx $noask || return 1
 
   # Subcommands: words right after the command (up to 3 levels) that its
-  # help output lists at the start of an indented line, like
-  # "  build    Compile the project". Other words are ordinary arguments.
+  # help output lists in a commands section (see _zhc_commands). Other
+  # words are ordinary arguments.
   if [[ $subcommands == (yes|true|on|1) && $trust == full ]]; then
     for (( i = 2; i < CURRENT && $#subs < 3; i++ )); do
       w=${(Q)words[i]}
       [[ $w == [[:alnum:]][[:alnum:]_.:-]# ]] || break
-      _zhc_help $path_cmd $subs --help
-      (( ${${(f)REPLY}[(I)[[:space:]]##${(b)w}([[:space:],:]*|)]} )) || break
+      _zhc_help $path_cmd $subs --help || return 1
+      _zhc_commands "$REPLY"
+      (( ${_zhc_names[(Ie)$w]} )) || break
       subs+=( $w )
       # A denylist entry may name a subcommand: 'mytool deploy'
       (( ${deny[(Ie)${cmd:t} ${(j: :)subs}]} == 0 )) || return 1
@@ -310,8 +401,44 @@ _zhc_options() {
   fi
 
   local -a iargs
-  local p
+  local p l o v
   for p in $ignore; do iargs+=( -i "$p" ); done
+
+  # The help of the command (or subcommand) being completed: its subcommand
+  # names, and the values its options take
+  _zhc_help $path_cmd $subs --help || return 1
+  if [[ $subcommands == (yes|true|on|1) ]]; then
+    _zhc_commands "$REPLY"; zhc_cmds=( $reply )
+  fi
+  # One entry per option: its line plus the indented lines after it (the
+  # description, where the choices may be)
+  local -a ents vals
+  local cur
+  for l in "${(@f)REPLY}"; do
+    if [[ $l == [[:space:]]#-* ]]; then
+      [[ -n $cur ]] && ents+=( "$cur" ); cur=$l
+    elif [[ -n $cur && $l == [[:space:]]##[^[:space:]]* ]]; then
+      cur+=" ${l##[[:space:]]#}"
+    else
+      [[ -n $cur ]] && ents+=( "$cur" ); cur=
+    fi
+  done
+  [[ -n $cur ]] && ents+=( "$cur" )
+  for l in $ents; do
+    [[ $l =~ '(--[[:alnum:]][[:alnum:]_-]*)=' ]] || continue   # takes a value
+    o=$match[1]
+    if [[ $l =~ '=\{([^}]*)\}' ]]; then                      # argparse {a,b}
+      vals=( ${(s:,:)${match[1]//[[:space:]]/}} )
+    elif [[ $l =~ '\[possible values: ([^]]*)\]' ]]; then    # clap
+      vals=( ${(s:,:)${match[1]//[[:space:]]/}} )
+    elif [[ $l =~ '\(choices: ([^)]*)\)' ]]; then            # commander
+      v=${match[1]%%default:*}
+      vals=( ${(Q)${(z)${v//,/ }}} )
+    else
+      continue
+    fi
+    (( $#vals )) && vargs+=( "$o=*:${o#--}:(${(j: :)${(@q)vals}})" )
+  done
 
   # Complete as if "cmd sub" were the command: _call_program evals the help
   # call, so it runs "cmd sub --help", and _arguments keeps a separate cache
@@ -324,7 +451,11 @@ _zhc_options() {
   _zhc_check_cache "$path_cmd${subs:+ ${(j: :)${(@q)subs}}}" "$ctx" "$ignore" "$path_cmd"
   # Non-option words: files etc. This spec must come before "--": after it,
   # "pattern:descr:action" would give every option a mandatory argument.
-  _arguments -s '*:arg: _default' -- "${iargs[@]}"; ret=$?
+  # After "--": values of options with listed choices, then directories and
+  # files for options whose value is named like DIR, FILE or PATH.
+  _arguments -s '*:arg:_zhc_args' -- "${iargs[@]}" "${vargs[@]}" \
+    '*=*(DIR|dir)*:directory:_files -/' '*=*(FILE|file|PATH|path)*:file:_files'
+  ret=$?
   if (( $#subs )); then
     words=( "${owords[@]}" ); CURRENT=$ocur
   fi

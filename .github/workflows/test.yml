@@ -18,7 +18,7 @@ jobs:
 
       - name: Install zsh (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh bubblewrap
 
       - name: Install GNU timeout (macOS)
         if: runner.os == 'macOS'

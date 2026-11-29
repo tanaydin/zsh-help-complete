@@ -74,7 +74,10 @@ elif a[:1] == ["run"]:
     else:
         print("  --watch        rerun on change\nCommands:\n  fast           run quickly")
 else:
-    print("Usage: fakesub [--global] <command>\n  --global       global option\nCommands:\n  build          compile it\n  run, r         run it")
+    print("Usage: fakesub [--global] <command>\n  --global       global option\nCommands:\n"
+          "  build          compile it\n  run, r         run it\n"
+          "                 more words about run\n"
+          "  deploy [options] <env>   deploy it\n  update|upgrade   update it")
 X
 cat > $tmp/bin/fakeask <<X
 #!/bin/sh
@@ -85,6 +88,29 @@ cat > $tmp/fakeask.v2 <<X
 #!/bin/sh
 # handles --help (version 2)
 touch $tmp/RAN_ASK; echo "  --asked     asked option"
+X
+cat > $tmp/bin/fakevals <<'X'
+#!/bin/sh
+# handles --help
+cat <<H
+Options:
+  --env {staging,production}
+                        target environment
+  --color <WHEN>        coloring [possible values: auto, always, never]
+  --config FILE         config file
+  --outdir DIR          output directory
+  --tag TAG             image tag
+  --namespace string    namespace (Go style)
+  --dry-run             do nothing
+  --mode <mode>         run mode, as commander prints it (choices:
+                        "fast", "careful", default: "fast")
+H
+X
+mkdir -p $tmp/files/adir; touch $tmp/files/adfile.txt
+cat > $tmp/bin/fakebox <<X
+#!/bin/sh
+# handles --help; tries to write a file
+touch $tmp/WROTE 2>/dev/null; echo "  --boxed     boxed option"
 X
 # Scripts given by path, for the script check
 cat > $tmp/files/plain.sh <<X
@@ -193,6 +219,10 @@ check "argparse subcommand by path: './app.py serve --p'" $(( ${out[(I)*app.py s
 # Asking before the first run (ask yes; the other tests turn it off)
 ask="zstyle ':zhc:*' ask yes"; zterm=xterm   # xterm: zle draws the question line
 decisions=$tmp/.config/zsh-help-complete/decisions
+complete_line 1 'fakeask ' 4 "$ask"
+[[ ! -e $tmp/RAN_ASK && ${out[(I)*zsh-help-complete:*]} -eq 0 ]]
+check "ask: a non-option word never asks and doesn't run an unknown program" $(( ! $? ))
+
 complete_line 1 n 4 "$ask" 'fakeask --as'
 [[ ! -e $tmp/RAN_ASK && ${out[(I)*zsh-help-complete: run ?fakeask --help?*]} -gt 0 ]]
 check "ask: the user is asked; 'n' does not run the program" $(( ! $? ))
@@ -220,6 +250,54 @@ complete_line 1 'fakeask --as' 4 "$ask; zhc allow fakeask"
 check "ask: zhc allow allows it" $(( ${out[(I)*fakeask --asked*]} && ! ${out[(I)*zsh-help-complete: run*]} ))
 
 zterm=
+# Option values
+complete_line 1 'fakevals --env '
+check "values: argparse choices are offered (--env {staging,production})" $(( ${out[(I)*staging*]} && ${out[(I)*production*]} ))
+complete_line 1 'fakevals --env=st'
+check "values: --env=st completes to --env=staging" $(( ${out[(I)*fakevals --env=staging*]} ))
+complete_line 1 'fakevals --color al'
+check "values: clap [possible values: ...] are offered" $(( ${out[(I)*fakevals --color always*]} ))
+complete_line 1 'fakevals --outdir ad'
+check "values: DIR completes directories only" $(( ${out[(I)*fakevals --outdir adir/*]} ))
+complete_line 1 'fakevals --config file_'
+check "values: FILE completes files" $(( ${out[(I)*fakevals --config file_one.txt*]} ))
+complete_line 1 'fakevals --tag v1 --dr'
+check "values: an option's value is skipped (--tag v1 --dr)" $(( ${out[(I)*fakevals --tag v1 --dry-run*]} ))
+complete_line 1 'fakevals --namespace ns --dr'
+check "values: Go style lowercase type (--namespace string)" $(( ${out[(I)*fakevals --namespace ns --dry-run*]} ))
+
+# Sandbox: read-only, no network (bubblewrap on Linux, sandbox-exec on macOS)
+if bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net true 2>/dev/null \
+   || sandbox-exec -p '(version 1)(allow default)' true 2>/dev/null; then
+  complete_line 1 'fakebox --bo' 6 "zstyle ':zhc:*' sandbox yes"
+  [[ ! -e $tmp/WROTE && ${out[(I)*fakebox --boxed*]} -gt 0 ]]
+  check "sandbox: help is read, but the program can't write files" $(( ! $? ))
+  complete_line 1 'fakebox --bo' 6 "zstyle ':zhc:*' cache no"
+  [[ -e $tmp/WROTE && ${out[(I)*fakebox --boxed*]} -gt 0 ]]
+  check "sandbox: without it the same program writes (test sanity)" $(( ! $? ))
+else
+  print "skip - sandbox tests (no working bwrap or sandbox-exec)"
+fi
+
+complete_line 1 'fakevals --mode '
+check "values: commander (choices: ...) over two lines, without default" $(( ${out[(I)*careful*]} && ${out[(I)*fast*]} && ! ${out[(I)*default*fast*fast*]} ))
+complete_line 1 'fakevals --mode ca'
+check "values: --mode ca completes to careful" $(( ${out[(I)*fakevals --mode careful*]} ))
+
+# Subcommand names
+complete_line 1 'fakesub '
+check "names: 'fakesub <Tab>' lists subcommands with descriptions" $(( ${out[(I)*build*compile it*]} && ${out[(I)*deploy*deploy it*]} ))
+complete_line 1 'fakesub bu'
+check "names: 'fakesub bu' completes to build" $(( ${out[(I)*fakesub build*]} ))
+complete_line 1 'fakesub up'
+check "names: 'update|upgrade' style entries" $(( ${out[(I)*fakesub update*]} ))
+complete_line 1 'fakesub mo'
+check "names: a wrapped description line is not a subcommand" $(( ! ${out[(I)*fakesub more*]} ))
+complete_line 1 'fakesub run '
+check "names: nested ('fakesub run <Tab>' lists fast)" $(( ${out[(I)*run quickly*]} ))
+complete_line 1 './app.py '
+check "names: argparse subcommands (./app.py <Tab>)" $(( ${out[(I)*serve*start the server*]} ))
+
 complete_line 1 'fakebroken --col'
 check "GNU style --color[=WHEN] is kept" $(( ${out[(I)*fakebroken --color*]} ))
 

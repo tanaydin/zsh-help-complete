@@ -33,6 +33,16 @@ $ claude mcp add --tra<Tab>
 $ claude mcp add --transport
 ```
 
+Subcommand names and option values are completed too:
+
+```
+$ mytool <Tab>
+build   -- Compile the project
+deploy  -- Deploy it
+$ mytool deploy --env <Tab>
+production  staging
+```
+
 ## Safety
 
 ### What can go wrong
@@ -87,6 +97,10 @@ $ claude mcp add --transport
 - **stdin is closed and there's a timeout** (5 s), so a program can't wait for
   input or freeze the shell. A timeout doesn't undo anything a program
   already did, though.
+- **An optional sandbox.** With `zstyle ':zhc:*' sandbox yes` the help call
+  runs read-only and without network: under
+  [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) on Linux,
+  `sandbox-exec` on macOS. If neither is available, nothing is run.
 - **Help is run once per program version.** The output is cached; nothing is
   run on later Tabs until the program changes.
 
@@ -102,6 +116,11 @@ zhc clear-cache               # remove the cached help output
 
 Answers are kept in `~/.config/zsh-help-complete/decisions`
 (`$XDG_CONFIG_HOME` is respected).
+
+Only words starting with `-` ask. Subcommand names and option values
+(`tool <Tab>`, `tool --env <Tab>`) use the help only of programs you
+allowed before; for any other program, Tab just completes files as usual,
+without asking or running anything.
 
 If you trust everything you complete, `zstyle ':zhc:*' ask no` turns the
 question off. Then the script check, denylist, timeout and `--help`-only
@@ -140,6 +159,28 @@ words (`mv file.txt --`) are ordinary arguments and the command's own help is
 used. Each subcommand has its own cache. Words after an option
 (`tool --verbose build --`) are not checked for subcommands. Shell scripts'
 subcommands are never run (see [Safety](#safety)).
+
+## Subcommand names
+
+`tool <Tab>` lists the subcommands from the help output, with their
+descriptions, followed by files. Sections like `Commands:`,
+`Available Commands:` (Go/cobra), `Commands:` with `update|upgrade` aliases
+(Node/commander) and argparse's `{serve,build}` are read; wrapped description
+lines are not mistaken for names. This needs the program to be allowed
+already (see [Safety](#safety)).
+
+## Option values
+
+Options that take a value are recognized in the forms `--tag TAG`,
+`--tag=TAG`, `--env {a,b}`, `--color <WHEN>` and `--name string` (Go), so
+`tool --tag v1 --<Tab>` skips the value. Then:
+
+- listed choices are offered: argparse `{staging,production}`, clap
+  `[possible values: auto, always, never]`, commander
+  `(choices: "fast", "careful")`, also when they continue on the next line;
+- values named like `DIR` complete directories, `FILE` or `PATH` files;
+- other values (`TAG`) complete nothing, so you don't get a misleading file
+  list.
 
 ## Own completions
 
@@ -190,13 +231,14 @@ The context is `:zhc:cmd:<command name>`: `:zhc:*` applies to every command,
 zstyle ':zhc:*' ask no                          # don't ask before the first run (see Safety)
 zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions  # (default)
 zstyle ':zhc:*' script-check no                 # run scripts even without signs of --help handling
+zstyle ':zhc:*' sandbox yes                     # run help read-only, without network
 zstyle ':zhc:*' help-options --help             # help flags to try (default: only --help)
 zstyle ':zhc:cmd:mytool' help-options --help -hh  # also try -hh for mytool
 zstyle ':zhc:*' timeout 5                       # seconds allowed per help call
 zstyle ':zhc:*' denylist rm dd mkfs shutdown    # replaces the default list
 zstyle ':zhc:*' denylist rm 'mytool deploy'     # entries may name a subcommand
 zstyle ':zhc:*' allow-paths no                  # never run executables given by path
-zstyle ':zhc:*' subcommands no                  # "tool sub --" uses "tool --help"
+zstyle ':zhc:*' subcommands no                  # no subcommand names; "tool sub --" uses "tool --help"
 zstyle ':zhc:*' fallback no                     # leave commands with their own completion alone
 zstyle ':zhc:*' ignore '--foo*'                 # option patterns to drop (default none)
 zstyle ':zhc:*' cache no                        # don't keep help output in files
@@ -227,7 +269,10 @@ zsh -f tests/run.zsh
 
 Drives a real interactive zsh via `zpty`. Using fake commands, it checks the
 first-run question (each answer, remembered answers, asking again when the
-program changed, `zhc allow`), the script check (shell scripts without signs
+program changed, `zhc allow`, non-option words never asking), the sandbox
+(when `bwrap` or `sandbox-exec` works), option values (choices in three
+formats, directories, files, skipping a value), subcommand names (aliases,
+wrapped descriptions, nesting, argparse), the script check (shell scripts without signs
 of `--help` handling, scripts by path, shell script subcommands not being
 run, argparse subcommands), malformed help lines (including one sharing a
 name with a real option), `--color[=WHEN]`, completing an option after
