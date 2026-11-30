@@ -1,0 +1,49 @@
+name: Help output parsed wrong
+description: Options, subcommands or option values are missing or wrong for a command
+title: "Parsing: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! The plugin reads each command's help output with heuristics, so
+        real examples of help formats it gets wrong are the most useful reports.
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The command and the help call the plugin runs (or should run).
+      placeholder: mytool --help
+    validations:
+      required: true
+  - type: textarea
+    id: help
+    attributes:
+      label: Help output
+      description: The full output of the help call above (copy it from the terminal; remove anything private).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you typed, what you expected, what you got
+      placeholder: |
+        Typed:    mytool deploy --env <Tab>
+        Expected: staging, production
+        Got:      a list of files
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `zsh --version`, and the plugin's version or commit (`git -C <plugin dir> describe --tags --always`).
+      placeholder: zsh 5.9 (x86_64-pc-linux-gnu), v0.3.1
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: zhc settings (optional)
+      description: Any `zstyle ':zhc:*' ...` lines from your .zshrc.
+      render: zsh
