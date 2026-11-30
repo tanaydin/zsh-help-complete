@@ -21,6 +21,7 @@
 #   zstyle ':zhc:*' fallback no               # don't step in when a command's own completion finds nothing
 #   zstyle ':zhc:*' cache no                  # don't keep parsed help output in files
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
+#   zstyle ':zhc:*' man no                    # don't read man pages (they are read first: no program is run)
 #   zstyle ':zhc:*' sandbox yes               # run help read-only, without network (bwrap / sandbox-exec)
 #   zstyle ':zhc:*' ask no                    # don't ask before running a program the first time
 #   zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions   # where answers are kept (default)
@@ -76,6 +77,8 @@ _zhc_help() {
   [[ $argv[-1] == --help ]] || helps=( $argv[-1] )
   argv[-1]=()
 
+  zstyle -T $ctx man && _zhc_man "$@" && return 0
+
   _zhc_resolve $1; h=$REPLY
   _zhc_stamp $h
   key="v2|$h|$REPLY|$helps|$t|$sb|${argv[2,-1]}"
@@ -111,15 +114,7 @@ _zhc_help() {
     else
       out=$($pre "$@" $h </dev/null 2>&1); st=$?
     fi
-    # 1. drop lines that break _arguments (see above)
-    # 2. "--tag TAG", "--env {a,b}", "--color <WHEN>", "--name string" (Go)
-    #    -> "--tag=TAG" etc., so _arguments knows the option takes a value
-    # 3. "--env={a,b}" -> "--env={a|b}": _arguments splits help lines at
-    #    commas ("-h, --help"), which would cut the option in two
-    out=$(print -r -- "$out" | command sed -E \
-      -e '/(^|[[:space:],])--?[[:alnum:]][[:alnum:]_-]*\[[^=]/d' \
-      -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/' \
-      -e ':a' -e 's/(--[[:alnum:]][[:alnum:]_-]*=\{[^},]*),/\1|/' -e 'ta')
+    _zhc_clean "$out"; out=$REPLY
     lines=( ${(M)${(f)out}:#[[:space:]]#-*} ); n=$#lines
     (( n > max )) && { max=n; best=$out }
     (( st == 124 || st == 137 )) && { timedout=1; break }   # timed out: don't try the others
@@ -133,6 +128,47 @@ _zhc_help() {
       && command mv -f $cf.$$ $cf 2>/dev/null
   fi
   return 0
+}
+
+# REPLY = help text ($1) made fit for _arguments:
+# 1. drop lines that break _arguments (see above)
+# 2. "--tag TAG", "--env {a,b}", "--color <WHEN>", "--name string" (Go)
+#    -> "--tag=TAG" etc., so _arguments knows the option takes a value
+# 3. "--env={a,b}" -> "--env={a|b}": _arguments splits help lines at
+#    commas ("-h, --help"), which would cut the option in two
+_zhc_clean() {
+  REPLY=$(print -r -- "$1" | command sed -E \
+    -e '/(^|[[:space:],])--?[[:alnum:]][[:alnum:]_-]*\[[^=]/d' \
+    -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/' \
+    -e ':a' -e 's/(--[[:alnum:]][[:alnum:]_-]*=\{[^},]*),/\1|/' -e 'ta')
+}
+
+# REPLY = the man page of a command, or of "cmd-sub" for its subcommand
+# (git's convention: "git commit" -> git-commit), as plain text made fit for
+# _arguments. Returns 1 if there is none or it lists no options. Reading a
+# man page doesn't run the program. Commands given by path have none.
+typeset -gA _zhc_man_cache
+_zhc_man() {
+  setopt localoptions extendedglob
+  local page=$1 text
+  REPLY=
+  [[ -n $page && $page != */* ]] || return 1
+  (( $# > 1 )) && page+=-${(j:-:)argv[2,-1]}
+  if (( ! ${+_zhc_man_cache[$page]} )); then
+    if (( $+commands[man] )); then
+      text=$( { MANWIDTH=120 MANPAGER=cat PAGER=cat command man 1 $page \
+                || MANWIDTH=120 MANPAGER=cat PAGER=cat command man 8 $page } 2>/dev/null </dev/null )
+      (( $+commands[col] )) && text=$(print -r -- "$text" | command col -bx)
+      text=${text//(‐|‑|−)/-}             # typographic hyphens -> "-"
+      _zhc_clean "$text"; text=$REPLY
+      # (not in (( )): it would join the lines before matching)
+      local -a optlines=( ${(M)${(f)text}:#[[:space:]]#-*} )
+      (( $#optlines )) || text=
+    fi
+    _zhc_man_cache[$page]=$text
+  fi
+  REPLY=${_zhc_man_cache[$page]}
+  [[ -n $REPLY ]]
 }
 
 # reply = command prefix that runs a program read-only and without network:
@@ -317,7 +353,8 @@ _zhc_commands() {
   reply=() _zhc_names=()
   for line in "${(@f)1}"; do
     if [[ $line == [^[:space:]]* ]]; then   # a header ends the section
-      if [[ $line == (#i)(*command*|positional arguments):[[:space:]]# ]]; then
+      if [[ $line == (#i)(*command*|positional arguments):[[:space:]]# \
+         || $line == [[:upper:][:space:]]#COMMANDS[[:upper:][:space:]]# ]]; then
         [[ $line == (#i)positional* ]] && in=2 || in=1
         ind=
       else
@@ -347,6 +384,28 @@ _zhc_args() {
   return ret
 }
 
+# REPLY = the help text for the command and subcommands $@: its man page if
+# it has one, otherwise its help output. Only the latter runs the program,
+# so only then the script check, the sandbox and the question apply (at most
+# once per Tab). Uses _zhc_options' locals: cmd path_cmd ctx trust noask zhc_ok
+_zhc_text() {
+  zstyle -T $ctx man && _zhc_man $path_cmd "$@" && return 0
+  if (( zhc_ok == 0 )); then
+    zhc_ok=-1
+    if [[ $trust == none ]]; then
+      :
+    elif zstyle -t $ctx sandbox && ! _zhc_sandbox; then
+      _message -r "zsh-help-complete: sandbox is on, but neither bwrap nor sandbox-exec was found: not running $cmd"
+    else
+      _zhc_resolve $path_cmd
+      _zhc_allowed "$REPLY" "$cmd" $ctx $noask && zhc_ok=1
+    fi
+  fi
+  (( zhc_ok > 0 )) || return 1
+  (( $# == 0 )) || [[ $trust == full ]] || return 1
+  _zhc_help $path_cmd "$@" --help
+}
+
 # Completes the options of words[1] from its help output. Returns non-zero
 # when the plugin does not apply (disabled, denylisted, not an option word...)
 # or nothing was suggested.
@@ -355,7 +414,7 @@ _zhc_options() {
   local cmd=${words[1]} enabled allow_paths subcommands path_cmd w trust=full
   local ctx=":zhc:cmd:${cmd:t}"
   local -a deny ignore subs owords zhc_cmds vargs
-  local -i i ocur ret noask
+  local -i i ocur ret noask zhc_ok
 
   zstyle -s $ctx enabled enabled || enabled=yes
   zstyle -a $ctx denylist deny || deny=( $_zhc_default_denylist )
@@ -379,24 +438,20 @@ _zhc_options() {
     _zhc_trust "$REPLY" $(( ${#${(M)cmd:#*/*}} > 0 ))
     trust=$REPLY
   fi
-  [[ $trust == none ]] && return 1
-  if zstyle -t $ctx sandbox && ! _zhc_sandbox; then
-    _message -r "zsh-help-complete: sandbox is on, but neither bwrap nor sandbox-exec was found: not running $cmd"
-    return 1
-  fi
-  _zhc_resolve $path_cmd
-  _zhc_allowed "$REPLY" "$cmd" $ctx $noask || return 1
 
   # Subcommands: words right after the command (up to 3 levels) that its
   # help output lists in a commands section (see _zhc_commands). Other
   # words are ordinary arguments.
-  if [[ $subcommands == (yes|true|on|1) && $trust == full ]]; then
+  # Without full trust (shell scripts), a subcommand counts only if it has
+  # its own man page: its help would have to be run.
+  if [[ $subcommands == (yes|true|on|1) ]]; then
     for (( i = 2; i < CURRENT && $#subs < 3; i++ )); do
       w=${(Q)words[i]}
       [[ $w == [[:alnum:]][[:alnum:]_.:-]# ]] || break
-      _zhc_help $path_cmd $subs --help || return 1
+      _zhc_text $subs || return 1
       _zhc_commands "$REPLY"
       (( ${_zhc_names[(Ie)$w]} )) || break
+      [[ $trust == full ]] || { zstyle -T $ctx man && _zhc_man $path_cmd $subs $w } || break
       subs+=( $w )
       # A denylist entry may name a subcommand: 'mytool deploy'
       (( ${deny[(Ie)${cmd:t} ${(j: :)subs}]} == 0 )) || return 1
@@ -409,7 +464,7 @@ _zhc_options() {
 
   # The help of the command (or subcommand) being completed: its subcommand
   # names, and the values its options take
-  _zhc_help $path_cmd $subs --help || return 1
+  _zhc_text $subs || return 1
   if [[ $subcommands == (yes|true|on|1) ]]; then
     _zhc_commands "$REPLY"; zhc_cmds=( $reply )
   fi

@@ -107,6 +107,38 @@ Options:
 H
 X
 mkdir -p $tmp/files/adir; touch $tmp/files/adfile.txt
+# A program with man pages (for itself and its subcommand "sub")
+cat > $tmp/bin/fakeman <<X
+#!/bin/sh
+# handles --help
+touch $tmp/RAN_MAN; echo "  --from-help   option from the help output"
+X
+mkdir -p $tmp/man/man1
+cat > $tmp/man/man1/fakeman.1 <<'X'
+.TH FAKEMAN 1
+.SH NAME
+fakeman \- test program
+.SH OPTIONS
+.TP
+\fB\-\-from\-man\fR
+option from the man page
+.TP
+\fB\-\-level\fR \fILEVEL\fR
+how much
+.SH COMMANDS
+.TP
+.B sub
+the subcommand
+X
+cat > $tmp/man/man1/fakeman-sub.1 <<'X'
+.TH FAKEMAN-SUB 1
+.SH NAME
+fakeman-sub \- test subcommand
+.SH OPTIONS
+.TP
+\fB\-\-sub\-opt\fR
+option of the subcommand
+X
 cat > $tmp/bin/fakebox <<X
 #!/bin/sh
 # handles --help; tries to write a file
@@ -285,6 +317,28 @@ complete_line 1 'fakevals --mode '
 check "values: commander (choices: ...) over two lines, without default" $(( ${out[(I)*careful*]} && ${out[(I)*fast*]} && ! ${out[(I)*default*fast*fast*]} ))
 complete_line 1 'fakevals --mode ca'
 check "values: --mode ca completes to careful" $(( ${out[(I)*fakevals --mode careful*]} ))
+
+# Man pages: read first, without running the program or asking
+if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
+  man="export MANPATH=$tmp/man; zstyle ':zhc:*' ask yes"; zterm=xterm
+  complete_line 1 'fakeman --from' 6 "$man"
+  [[ ! -e $tmp/RAN_MAN && ${out[(I)*fakeman --from-man*]} -gt 0 && ${out[(I)*zsh-help-complete:*]} -eq 0 ]]
+  check "man: options come from the man page; nothing is run or asked" $(( ! $? ))
+  complete_line 1 'fakeman sub --' 6 "$man"
+  [[ ! -e $tmp/RAN_MAN && ${out[(I)*fakeman sub --sub-opt*]} -gt 0 ]]
+  check "man: a subcommand's own man page (fakeman-sub)" $(( ! $? ))
+  complete_line 1 'fakeman ' 6 "$man"
+  [[ ! -e $tmp/RAN_MAN && ${out[(I)*sub*the subcommand*]} -gt 0 ]]
+  check "man: subcommand names from the COMMANDS section, without asking" $(( ! $? ))
+  complete_line 1 'fakeman --level 1 --fr' 6 "$man"
+  check "man: an option's value in the man page (--level LEVEL) is skipped" $(( ${out[(I)*fakeman --level 1 --from-man*]} ))
+  zterm=
+  complete_line 1 'fakeman --from' 6 "export MANPATH=$tmp/man; zstyle ':zhc:*' man no"
+  [[ -e $tmp/RAN_MAN && ${out[(I)*fakeman --from-help*]} -gt 0 ]]
+  check "man no: the help output is used instead" $(( ! $? ))
+else
+  print "skip - man page tests (man can't render a page here)"
+fi
 
 # Subcommand names
 complete_line 1 'fakesub '

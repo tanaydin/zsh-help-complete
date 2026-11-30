@@ -8,12 +8,13 @@ command's help output and suggests its options; if there are no
 suggestions, zsh falls back to its normal behavior (file/directory completion).
 
 > [!WARNING]
-> **To read a command's options, this plugin runs the command** (`tool --help`,
-> `tool sub --help`). `--help` is a convention, not a guarantee: a program that
-> doesn't handle it may do its normal job instead. By default the plugin
-> **asks you before running any program for the first time**, and again if the
-> program changed since you allowed it. Read [Safety](#safety) before turning
-> that off.
+> **When a command has no man page, this plugin runs the command to read its
+> options** (`tool --help`, `tool sub --help`). `--help` is a convention, not a
+> guarantee: a program that doesn't handle it may do its normal job instead.
+> By default the plugin **asks you before running any program for the first
+> time**, and again if the program changed since you allowed it. Commands with
+> a man page are never run: the man page is read instead. Read
+> [Safety](#safety) before turning the question off.
 
 ![Demo: Tab completes a Python script's subcommands, options and option values, and mv --backup](assets/demo.gif)
 
@@ -63,6 +64,13 @@ production  staging
 
 ### What the plugin does about it
 
+- **It reads the man page first.** If the command has a man page (section 1
+  or 8), its options, subcommands and values are read from there, and the
+  program isn't run at all, so there's no question either. A subcommand's
+  own man page is used too (`git commit` -> `git-commit`). Only commands
+  without a man page (your own scripts, many newer CLIs) need their help
+  run. A man page can describe a different version than the one installed;
+  `zstyle ':zhc:*' man no` uses the help output instead.
 - **It asks first (default).** The first time a program would be run, the
   plugin asks below the command line:
 
@@ -231,6 +239,7 @@ The context is `:zhc:cmd:<command name>`: `:zhc:*` applies to every command,
 zstyle ':zhc:*' ask no                          # don't ask before the first run (see Safety)
 zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions  # (default)
 zstyle ':zhc:*' script-check no                 # run scripts even without signs of --help handling
+zstyle ':zhc:*' man no                          # don't read man pages; always use the help output
 zstyle ':zhc:*' sandbox yes                     # run help read-only, without network
 zstyle ':zhc:*' help-options --help             # help flags to try (default: only --help)
 zstyle ':zhc:cmd:mytool' help-options --help -hh  # also try -hh for mytool
@@ -267,7 +276,9 @@ The GIF above is recorded with [vhs](https://github.com/charmbracelet/vhs)
 zsh -f tests/run.zsh
 ```
 
-Drives a real interactive zsh via `zpty`. Using fake commands, it checks the
+Drives a real interactive zsh via `zpty`. Using fake commands, it checks man
+pages (options, a subcommand's own page and `COMMANDS` section, nothing run
+or asked, the `man` style), the
 first-run question (each answer, remembered answers, asking again when the
 program changed, `zhc allow`, non-option words never asking), the sandbox
 (when `bwrap` or `sandbox-exec` works), option values (choices in three
