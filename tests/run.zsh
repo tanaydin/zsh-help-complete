@@ -179,7 +179,7 @@ pass=0 fail=0
 complete_line() {
   zpty z "env -i HOME=$tmp PATH=$tmp/bin:/usr/bin:/bin TERM=${zterm:-dumb} zsh -f -i"
   zpty -w z "PS1='> '; cd $tmp/files; autoload -U compinit; compinit -u -d $tmp/zcd"
-  (( $1 )) && zpty -w z "source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' denylist fakedanger; zstyle ':zhc:*' ask no; zstyle ':zhc:*' man yes"
+  (( $1 )) && zpty -w z "source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' denylist fakedanger; zstyle ':zhc:*' ask no; zstyle ':zhc:*' man yes; zstyle ':zhc:*' sandbox no"
   (( $1 )) || zpty -w z "compdef _gnu_generic fakebroken"
   [[ -n $4 ]] && zpty -w z "$4"
   zpty -w z "print SETUP_DONE"
@@ -303,15 +303,19 @@ check "values: Go style lowercase type (--namespace string)" $(( ${out[(I)*fakev
 # Sandbox: read-only, no network (bubblewrap on Linux, sandbox-exec on macOS)
 if bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net true 2>/dev/null \
    || sandbox-exec -p '(version 1)(allow default)' true 2>/dev/null; then
-  complete_line 1 'fakebox --bo' 6 "zstyle ':zhc:*' sandbox yes"
+  complete_line 1 'fakebox --bo' 6 "zstyle -d ':zhc:*' sandbox"
   [[ ! -e $tmp/WROTE && ${out[(I)*fakebox --boxed*]} -gt 0 ]]
-  check "sandbox: help is read, but the program can't write files" $(( ! $? ))
+  check "sandbox (default): help is read, but the program can't write files" $(( ! $? ))
   complete_line 1 'fakebox --bo' 6 "zstyle ':zhc:*' cache no"
   [[ -e $tmp/WROTE && ${out[(I)*fakebox --boxed*]} -gt 0 ]]
   check "sandbox: without it the same program writes (test sanity)" $(( ! $? ))
 else
   print "skip - sandbox tests (no working bwrap or sandbox-exec)"
 fi
+command rm -f $tmp/WROTE
+complete_line 1 'fakebox --bo' 6 "zstyle -d ':zhc:*' sandbox; _zhc_sandbox_prefix=( - )"
+[[ ! -e $tmp/WROTE && ${out[(I)*fakebox --boxed*]} -eq 0 && ${out[(I)*no working sandbox*]} -gt 0 ]]
+check "sandbox (default) unavailable: nothing is run, and it says why" $(( ! $? ))
 
 complete_line 1 'fakevals --mode '
 check "values: commander (choices: ...) over two lines, without default" $(( ${out[(I)*careful*]} && ${out[(I)*fast*]} && ! ${out[(I)*default*fast*fast*]} ))

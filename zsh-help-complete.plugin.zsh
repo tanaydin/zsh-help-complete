@@ -24,7 +24,7 @@
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
-#   zstyle ':zhc:*' sandbox yes               # run help read-only, without network (bwrap / sandbox-exec)
+#   zstyle ':zhc:*' sandbox no                # run help outside the sandbox (default: read-only, no network, via bwrap / sandbox-exec)
 #   zstyle ':zhc:*' ask no                    # don't ask before running a program the first time
 #   zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions   # where answers are kept (default)
 #   zstyle ':zhc:*' enabled no                # disable entirely
@@ -66,7 +66,7 @@ _zhc_run() {
 }
 
 # Same as _zhc_run, but sets REPLY instead of printing (no subshell needed).
-# Returns 1 when the program was not run (sandbox requested but unavailable).
+# Returns 1 when the program was not run (sandbox on but unavailable).
 typeset -g _zhc_memo_key _zhc_memo_text
 _zhc_help() {
   setopt localoptions extendedglob
@@ -75,7 +75,7 @@ _zhc_help() {
   local -a helps lines cached pre
   zstyle -s $ctx timeout t || t=5
   zstyle -a $ctx help-options helps || helps=( $_zhc_default_help_options )
-  zstyle -s $ctx sandbox sb || sb=no
+  zstyle -s $ctx sandbox sb || sb=yes
   [[ $argv[-1] == --help ]] || helps=( $argv[-1] )
   argv[-1]=()
 
@@ -188,17 +188,26 @@ _zhc_man() {
 }
 
 # reply = command prefix that runs a program read-only and without network:
-# bubblewrap on Linux, sandbox-exec on macOS. Returns 1 if neither works.
+# bubblewrap on Linux, sandbox-exec on macOS. Returns 1 if neither works
+# (checked once per shell: bwrap fails where user namespaces are disabled).
+typeset -ga _zhc_sandbox_prefix
 _zhc_sandbox() {
-  reply=()
-  if (( $+commands[bwrap] )); then
-    reply=( bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net
-            --die-with-parent --new-session -- )
-  elif (( $+commands[sandbox-exec] )); then
-    reply=( sandbox-exec -p '(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))' )
-  else
-    return 1
+  if (( ! $#_zhc_sandbox_prefix )); then
+    local -a p
+    if (( $+commands[bwrap] )); then
+      p=( bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net
+          --die-with-parent --new-session -- )
+    elif (( $+commands[sandbox-exec] )); then
+      p=( sandbox-exec -p '(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))' )
+    fi
+    if (( $#p )) && $p true </dev/null >/dev/null 2>&1; then
+      _zhc_sandbox_prefix=( $p )
+    else
+      _zhc_sandbox_prefix=( - )
+    fi
   fi
+  reply=( $_zhc_sandbox_prefix )
+  [[ $reply != - ]]
 }
 
 # REPLY = absolute path of the executable a command word runs (symlinks resolved)
@@ -412,8 +421,8 @@ _zhc_text() {
     zhc_ok=-1
     if [[ $trust == none ]]; then
       :
-    elif zstyle -t $ctx sandbox && ! _zhc_sandbox; then
-      _message -r "zsh-help-complete: sandbox is on, but neither bwrap nor sandbox-exec was found: not running $cmd"
+    elif zstyle -T $ctx sandbox && ! _zhc_sandbox; then
+      _message -r "zsh-help-complete: not running $cmd: no working sandbox (install bubblewrap, or zstyle ':zhc:*' sandbox no)"
     else
       _zhc_resolve $path_cmd
       _zhc_allowed "$REPLY" "$cmd" $ctx $noask && zhc_ok=1

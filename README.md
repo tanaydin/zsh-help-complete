@@ -20,8 +20,12 @@ suggestions, zsh falls back to its normal behavior (file/directory completion).
 > (`tool --help`, `tool sub --help`). `--help` is a convention, not a
 > guarantee: a program that doesn't handle it may do its normal job instead.
 > The plugin **asks you before running any program for the first time**, and
-> again if the program changed since you allowed it. Read [Safety](#safety)
-> before turning that on.
+> again if the program changed since you allowed it, and **runs it in a
+> sandbox** (read-only, no network) by default. On Linux that needs
+> [bubblewrap](https://github.com/containers/bubblewrap)
+> (`apt install bubblewrap`, `dnf install bubblewrap`, `pacman -S bubblewrap`);
+> macOS has `sandbox-exec` built in. Without a working sandbox nothing is run.
+> Read [Safety](#safety) before turning that on.
 
 ![Demo: Tab completes a Python script's subcommands, options and option values, and mv --backup](assets/demo.gif)
 
@@ -117,10 +121,14 @@ commands that have no man page.
 - **stdin is closed and there's a timeout** (5 s), so a program can't wait for
   input or freeze the shell. A timeout doesn't undo anything a program
   already did, though.
-- **An optional sandbox.** With `zstyle ':zhc:*' sandbox yes` the help call
-  runs read-only and without network: under
-  [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) on Linux,
-  `sandbox-exec` on macOS. If neither is available, nothing is run.
+- **A sandbox (default).** The help call runs read-only and without network:
+  under [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) on
+  Linux, `sandbox-exec` on macOS. Whether it works is checked once per shell;
+  if neither works (not installed, or user namespaces are disabled), nothing
+  is run and the completion list says so. A program that needs to write a
+  config file or reach the network before printing its help gets no
+  completion; `zstyle ':zhc:cmd:mytool' sandbox no` runs that one outside the
+  sandbox.
 - **Help is run once per program version.** The output is cached; nothing is
   run on later Tabs until the program changes.
 
@@ -143,7 +151,7 @@ allowed before; for any other program, Tab just completes files as usual,
 without asking or running anything.
 
 If you trust everything you complete, `zstyle ':zhc:*' ask no` turns the
-question off. Then the script check, denylist, timeout and `--help`-only
+question off. Then the sandbox, script check, denylist, timeout and `--help`-only
 default are the only protection, so consider also
 `zstyle ':zhc:*' allow-paths no`, which runs only commands found in `PATH`.
 
@@ -253,7 +261,7 @@ zstyle ':zhc:*' ask no                          # don't ask before the first run
 zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions  # (default)
 zstyle ':zhc:*' script-check no                 # run scripts even without signs of --help handling
 zstyle ':zhc:*' man no                          # don't read man pages; always run --help
-zstyle ':zhc:*' sandbox yes                     # run help read-only, without network
+zstyle ':zhc:*' sandbox no                      # run help outside the sandbox (default: read-only, no network)
 zstyle ':zhc:*' help-options --help             # help flags to try (default: only --help)
 zstyle ':zhc:cmd:mytool' help-options --help -hh  # also try -hh for mytool
 zstyle ':zhc:*' timeout 5                       # seconds allowed per help call
@@ -297,7 +305,7 @@ pages (options, a subcommand's own page and `COMMANDS` section, nothing run
 or asked, the `man` style), the
 first-run question (each answer, remembered answers, asking again when the
 program changed, `zhc allow`, non-option words never asking), the sandbox
-(when `bwrap` or `sandbox-exec` works), option values (choices in three
+(when `bwrap` or `sandbox-exec` works, and that nothing runs without one), option values (choices in three
 formats, directories, files, skipping a value), subcommand names (aliases,
 wrapped descriptions, nesting, argparse), the script check (shell scripts without signs
 of `--help` handling, scripts by path, shell script subcommands not being
