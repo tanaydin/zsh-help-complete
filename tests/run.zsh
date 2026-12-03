@@ -212,14 +212,18 @@ zmodload zsh/datetime
 complete_line() {
   zpty z "env -i HOME=$tmp PATH=$tpath TERM=${zterm:-dumb} zsh -f -i"
   zpty -w z "PS1='> '; cd $tmp/files; autoload -U compinit; compinit -C -u -d $tmp/zcd"
-  zpty -w z "zhc_done() { zle -M ZHC_DONE }; zle -N zhc_done; bindkey '^X%' zhc_done"
+  # (spelled so that the echo of this line doesn't contain the marker)
+  zpty -w z "zhc_done() { zle -M ZHC_\${:-DONE} }; zle -N zhc_done; bindkey '^X%' zhc_done"
   (( $1 )) && zpty -w z "source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' denylist fakedanger; zstyle ':zhc:*' ask no; zstyle ':zhc:*' man yes; zstyle ':zhc:*' sandbox no"
   (( $1 )) || zpty -w z "compdef _gnu_generic fakebroken"
   [[ -n $4 ]] && zpty -w z "$4"
-  zpty -w z "print SETUP_DONE"
-  local junk; zpty -r -t z junk '*SETUP_DONE*SETUP_DONE*' 
-  out=; local chunk
-  local -F start last
+  zpty -w z 'print SETUP_${:-OK}'
+  # Wait until the setup has run (only the output says SETUP_OK, not the echo)
+  out=; local chunk junk
+  local -F start=$EPOCHREALTIME last
+  while (( EPOCHREALTIME - start < 20 )) && [[ $junk != *SETUP_OK* ]]; do
+    if zpty -r -t z chunk; then junk+=$chunk; else sleep 0.05; fi
+  done
   if [[ -n $5 ]]; then
     zpty -w -n z "$5"$'\t'
     start=$EPOCHREALTIME last=$EPOCHREALTIME
@@ -494,8 +498,8 @@ check "hanging --help times out, shell does not freeze" $(( ! ${out[(I)*--never*
 check "timed-out result is not kept in a file" $(( ! $(cachefiles fakehang) ))
 
 # A tool's own completion, "tool help sub", usage placeholders
-complete_line 1 'fakegen --'
-check "a tool that prints its own completion is pointed out" $(( ${out[(I)*zhc install-completion fakegen*]} ))
+complete_line 1 'fakegen --gen-'
+check "a tool that prints its own completion is pointed out" $(( ${out[(I)*fakegen can print its own zsh completion*]} ))
 complete_line 1 'fakegen build --via' 6 "zstyle ':zhc:cmd:fakegen' subcommand-help help"
 check "subcommand-help help: 'fakegen help build' is read" $(( ${out[(I)*--via-help-sub*]} && ! ${out[(I)*--via-sub-help*]} ))
 complete_line 1 'fakegen --gen-opt a'
