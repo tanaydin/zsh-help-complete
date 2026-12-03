@@ -360,7 +360,18 @@ if bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net true 2>/dev/null \
   [[ -e $tmp/WROTE && ${out[(I)*fakebox --boxed*]} -gt 0 ]]
   check "sandbox: without it the same program writes (test sanity)" $(( ! $? ))
 else
-  print "skip - sandbox tests (no working bwrap or sandbox-exec)"
+  # No sandbox here (BSDs, Windows, or a container without namespaces): by
+  # default the program must then not run at all. CI sets
+  # ZHC_REQUIRE_SANDBOX where bwrap/sandbox-exec should work, so a broken
+  # sandbox fails there instead of quietly taking this branch.
+  check "a working sandbox (ZHC_REQUIRE_SANDBOX is set)" $(( ! ${ZHC_REQUIRE_SANDBOX:-0} ))
+  command rm -f $tmp/WROTE
+  complete_line 1 'fakebox --bo' 6 "zstyle -d ':zhc:*' sandbox"
+  [[ ! -e $tmp/WROTE && ${out[(I)*fakebox --boxed*]} -eq 0 && ${out[(I)*no working sandbox*]} -gt 0 ]]
+  check "sandbox (default) on a system without one: nothing is run, and it says why" $(( ! $? ))
+  complete_line 1 'fakebox --bo' 6 "zstyle ':zhc:*' cache no"
+  [[ -e $tmp/WROTE && ${out[(I)*fakebox --boxed*]} -gt 0 ]]
+  check "sandbox no: the program runs (and writes) there" $(( ! $? ))
 fi
 command rm -f $tmp/WROTE
 complete_line 1 'fakebox --bo' 6 "zstyle -d ':zhc:*' sandbox; _zhc_sandbox_prefix=( - )"

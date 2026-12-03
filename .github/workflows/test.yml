@@ -20,6 +20,8 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      ZHC_REQUIRE_SANDBOX: 1   # bwrap / sandbox-exec must work here
     steps:
       - uses: actions/checkout@v4
 
@@ -40,8 +42,8 @@ jobs:
         run: zsh -f tests/run.zsh
 
   # Other Linux distributions, in containers. Their zsh, man (man-db or
-  # mandoc), sed, timeout and col differ; bwrap usually can't run inside a
-  # container, so the sandbox tests are skipped there.
+  # mandoc), sed, timeout and col differ. --privileged lets bwrap create
+  # its namespaces inside the container, so the sandbox is tested too.
   distro:
     strategy:
       fail-fast: false
@@ -70,8 +72,12 @@ jobs:
             install: apk add zsh mandoc python3 util-linux bubblewrap
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    container: ${{ matrix.image }}
+    container:
+      image: ${{ matrix.image }}
+      options: --privileged
     timeout-minutes: 15
+    env:
+      ZHC_REQUIRE_SANDBOX: 1
     steps:
       - name: Install packages
         run: ${{ matrix.install }}
