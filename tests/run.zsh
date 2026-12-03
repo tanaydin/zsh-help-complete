@@ -442,7 +442,7 @@ if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
   complete_line 1 'fakeman sub --' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
   [[ ! -e $tmp/RAN_MAN && ${out[(I)*fakeman sub --sub-opt*]} -gt 0 ]]
   check "default (man only): man pages work (also for subcommands)" $(( ! $? ))
-  [[ $(head -1 $tmp/.cache/zsh-help-complete/man%fakeman-sub 2>/dev/null) == m1\|*fakeman-sub.1\|* ]]
+  [[ $(head -1 $tmp/.cache/zsh-help-complete/man%fakeman-sub 2>/dev/null) == m2\|*fakeman-sub.1\|* ]]
   check "man: the parsed page is kept in a file, keyed by the man page file" $(( ! $? ))
   command rm -f $tmp/.cache/zsh-help-complete/man%fakeman
   znotab=1 complete_line 1 'fakeman ' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
