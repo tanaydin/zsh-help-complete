@@ -218,7 +218,7 @@ _zhc_man() {
     mpath=${mpath%%$'\n'*}
     if [[ -f $mpath ]] && zstyle -T $ctx cache; then
       _zhc_stamp $mpath
-      key="m1|$mpath|$REPLY|$LANG|$LC_ALL|$LC_MESSAGES"
+      key="m2|$mpath|$REPLY|$LANG|$LC_ALL|$LC_MESSAGES"
       zstyle -s $ctx cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
       cf=${~dir}/man%${page//\//%}
       if [[ -r $cf ]]; then
@@ -231,10 +231,11 @@ _zhc_man() {
     if (( $+commands[man] )); then
       text=$( { MANWIDTH=120 MANPAGER=cat PAGER=cat command man 1 $page \
                 || MANWIDTH=120 MANPAGER=cat PAGER=cat command man 8 $page } 2>/dev/null </dev/null )
-      (( $+commands[col] )) && text=$(print -r -- "$text" | command col -bx)
       # Bold and underline are "X<BS>X" and "_<BS>X": keep the last character
-      # (what col -b does, for systems without col, like Alpine)
+      # (what col -b does; in zsh, as col isn't everywhere (Alpine) and some
+      # (OpenBSD) garble characters that aren't ASCII); tabs -> spaces
       text=${text//?$'\b'/}
+      text=${text//$'\t'/        }
       text=${text//(‐|‑|−)/-}             # typographic hyphens -> "-"
       _zhc_clean "$text"; text=$REPLY
       # (not in (( )): it would join the lines before matching)
@@ -896,7 +897,7 @@ _zhc_doctor() {
   [[ ${_comps[-default-]} == _zhc_default ]] && print "plugin:       handles commands without a completion (-default-)" \
     || print -r -- "plugin:       -default- is ${_comps[-default-]:-unset} (source the plugin after compinit, and after other plugins that set it)"
   print "programs:"
-  for c in man col timeout gtimeout bwrap sandbox-exec; do
+  for c in man timeout gtimeout bwrap sandbox-exec; do
     printf '  %-12s %s\n' "$c" "${commands[$c]:-not found}"
   done
   _zhc_man_mode ':zhc:cmd:-'; print -r -- "man:          $REPLY (only: man pages and fish files, nothing is run)"
