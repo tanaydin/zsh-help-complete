@@ -3,7 +3,7 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
-## Unreleased
+## 0.7.1 (2026-12-04)
 
 ### Changed
 - **Faster completion with long man pages.** What is read from a man page, fish file or help output (subcommands, argument kinds, option values) is kept for the shell, so each later Tab only looks it up: for `rsync` a Tab took 2.7 s, now about 10 ms (`curl` 0.7 s to 10 ms). The first Tab in a shell is faster too (`rsync` 2.7 s to 0.8 s): value names are looked up in a long text without splitting and copying it for each name. The suggestions are the same.
