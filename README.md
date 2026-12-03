@@ -148,6 +148,21 @@ zhc generate mytool           # write a zsh completion from what is read (see be
 zhc doctor                    # what the plugin can use here: zsh, man, sandbox, fish, ...
 ```
 
+`zhc doctor` also points out other completion settings that hide or slow
+down the plugin, and how to turn each off (it changes nothing itself): the
+plugin loaded twice or from two copies, another completer for commands
+without a completion (`-default-`), commands set to `_gnu_generic` with
+`compdef` (it only reads `--help`; the plugin reads their man page or fish
+file without running anything, and knows option values), an `options`
+command style set over the plugin's (`--help` would run without asking and
+unsandboxed), and a completer list without `_zhc_fallback`.
+
+In a terminal it asks, for each one it can undo itself, whether to turn it
+off (`[y/N]`). What you turn off is done at once and again in each new shell,
+after `~/.zshrc` has run, so you don't need to edit it; the list is kept in
+`~/.config/zsh-help-complete/fixes`. `zhc fixes` shows it, `zhc fixes clear`
+undoes it. A second copy of the plugin can only be removed by hand.
+
 `zhc <Tab>` completes these actions, and the command names after them.
 
 ### Why no options? `zhc explain`

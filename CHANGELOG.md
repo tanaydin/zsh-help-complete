@@ -11,6 +11,7 @@ All notable changes, newest first. The same notes are on the
 - **Arguments by position**: when the one usage line names arguments of different kinds (`tool FILE DIR`, `tool HOST PORT`), each argument completes its own kind. With repeated arguments before others (`cp SOURCE... DIRECTORY`) it stays as before.
 - **Completion for the `zhc` command** itself: its actions, command names, `zhc cache list|prune|clear`.
 - **`zhc cache prune`** removes cache entries of commands and man pages that are gone, and entries in an older format.
+- **`zhc doctor` points out conflicts**: the plugin loaded twice or from two copies, another `-default-` completer, commands set to `_gnu_generic`, an `options` command style set over the plugin's, a completer list without `_zhc_fallback`. In a terminal it asks whether to turn each off; what you turn off stays off in new shells (after `~/.zshrc`), without editing it. **`zhc fixes [list|clear]`** shows or undoes them.
 - This changelog.
 
 ### Fixed

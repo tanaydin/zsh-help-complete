@@ -38,9 +38,15 @@
 # zhc list, zhc cache [list|prune|clear], zhc install-completion <command>,
 # zhc generate [--print] <command>. zhc explain <command> [subcommand...]
 # shows where its options come from and why (it runs nothing); zhc doctor
-# shows what the plugin can use here.
+# shows what the plugin can use here, and other completion settings that work
+# against it, offering to turn them off (zhc fixes [list|clear]).
 
 (( $+functions[compdef] )) || { print -u2 "zsh-help-complete: compinit is required"; return 1 }
+
+# Where the plugin was loaded from, each time (zhc doctor points out a second
+# copy, or the same one loaded twice)
+typeset -ga _zhc_sources
+_zhc_sources+=( ${${(%):-%x}:A} )
 
 # Default denylist: commands that may ignore --help and actually do something
 typeset -ga _zhc_default_denylist=(
@@ -961,6 +967,150 @@ _zhc_doctor() {
   _zhc_completions_dir
   print -r -- "completions:  $REPLY (${#${(@f)"$(print -l $REPLY/_*(N.))"}:#} files from install-completion/generate)"
   print -r -- "LANG:         ${LC_ALL:-${LC_MESSAGES:-${LANG:-unset}}}"
+  _zhc_conflicts
+  local -a lines=( "${(@)reply}" ) fixes=( "${(@)_zhc_cfix}" )
+  local -i i
+  if (( $#lines )); then
+    print -r -- "conflicts:    $(( $#lines / 2 )) (other completion settings that hide or slow down this plugin; to turn them off:)"
+    for (( i = 1; i <= $#fixes; i++ )); do
+      print -rl -- "${lines[2*i-1]}" "${lines[2*i]}"
+      # In a terminal, offer to turn it off for the plugin: done now and in
+      # each new shell (after ~/.zshrc), kept in the "fixes" file
+      [[ -n ${fixes[i]} && -t 0 && -t 1 ]] || continue
+      if read -q "?    turn it off now and in new shells? [y/N] "; then
+        print; _zhc_fix_add ${fixes[i]}
+        print "    turned off (undo: zhc fixes clear)"
+      else
+        print
+      fi
+    done
+  else
+    print "conflicts:    none"
+  fi
+  _zhc_fixes_file
+  [[ -s $REPLY ]] && print -r -- "fixes:        $(wc -l < $REPLY | tr -d ' ') turned off by zhc doctor ($REPLY; undo: zhc fixes clear)"
+  return 0
+}
+
+# REPLY = the file of conflicts turned off with zhc doctor (next to the
+# decisions file)
+_zhc_fixes_file() {
+  _zhc_decisions_file
+  REPLY=${REPLY:h}/fixes
+}
+
+# Records a fix ("gnu <command>...", "completer", "options", "default") and
+# applies it now
+_zhc_fix_add() {
+  local f
+  _zhc_fixes_file; f=$REPLY
+  mkdir -p -- ${f:h} 2>/dev/null
+  print -r -- "$*" >> $f
+  _zhc_fix_apply "$*"
+}
+
+# Applies one fix line
+_zhc_fix_apply() {
+  local -a w=( ${=1} ) c
+  local cmd
+  case $w[1] in
+    (gnu)
+      for cmd in ${w[2,-1]}; do
+        [[ ${_comps[$cmd]} == _gnu_generic ]] && compdef -d $cmd
+      done ;;
+    (completer)
+      zstyle -g c ':completion:*' completer || c=( _complete _ignored )
+      (( ${c[(Ie)_zhc_fallback]} )) && return
+      if (( ${c[(Ie)_complete]} )); then
+        c[${c[(Ie)_complete]}]=( _complete _zhc_fallback )
+      else
+        c=( _complete _zhc_fallback $c )
+      fi
+      zstyle ':completion:*' completer $c ;;
+    (options)
+      zstyle ':completion:*:*:*:options' command '-_zhc_run' ;;
+    (default)
+      compdef _zhc_default -default- ;;
+  esac
+}
+
+# Applies the recorded fixes once, before the first prompt: after ~/.zshrc,
+# so settings made after the plugin was loaded are turned off too
+_zhc_fixes_hook() {
+  add-zsh-hook -d precmd _zhc_fixes_hook
+  local f line
+  _zhc_fixes_file; f=$REPLY
+  [[ -r $f ]] || return 0
+  while IFS= read -r line; do
+    [[ -n $line ]] && _zhc_fix_apply "$line"
+  done < $f
+  return 0
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _zhc_fixes_hook
+
+# Other completion settings that work against this plugin, for zhc doctor:
+# reply gets, for each, a line saying what it is and one saying how to turn
+# it off; _zhc_cfix, for each, how zhc can turn it off itself (empty: only by
+# hand). Nothing is changed here.
+typeset -ga _zhc_cfix
+_zhc_conflicts() {
+  setopt localoptions extendedglob
+  reply=() _zhc_cfix=()
+  local f v src
+  local -a c cmds u=( ${(u)_zhc_sources} )
+  # The plugin loaded twice, or two copies of it
+  if (( ${#_zhc_sources} > 1 )); then
+    if (( $#u > 1 )); then
+      reply+=( "  - two copies of the plugin are loaded: ${(j:, :)u}"
+               "    keep one: remove the other from ~/.zshrc or your plugin manager" )
+      _zhc_cfix+=( '' )
+    else
+      reply+=( "  - the plugin is loaded ${#_zhc_sources} times (${_zhc_sources[1]})"
+               "    source it once: remove the extra line from ~/.zshrc or your plugin manager" )
+      _zhc_cfix+=( '' )
+    fi
+  fi
+  # Another completer for commands without a completion (-default-)
+  f=${_comps[-default-]}
+  if [[ -n $f && $f != _zhc_default ]]; then
+    src=${${(M)$(whence -v $f 2>/dev/null):#* from *}##* from }
+    (( $+functions_source )) && src=${functions_source[$f]:-$src}
+    [[ $src == /* ]] || src=
+    reply+=( "  - -default- (commands without a completion) is $f${src:+ ($src)}, not this plugin"
+             "    load the plugin after what sets it (or remove that)" )
+    _zhc_cfix+=( default )
+  fi
+  # Commands sent to _gnu_generic: it only reads --help, while the plugin
+  # reads man pages and fish files first (nothing run) and knows values
+  for f v in ${(kv)_comps}; do
+    [[ $v == _gnu_generic && $f != -* ]] && cmds+=( $f )
+  done
+  if (( $#cmds )); then
+    cmds=( ${(o)cmds} )
+    reply+=( "  - ${#cmds} command(s) set to _gnu_generic (it only reads --help): ${(j: :)cmds[1,10]}${${cmds[11]:+ ...}}"
+             "    let the plugin read them (man page, fish file, values): remove that compdef line from ~/.zshrc, or compdef -d ${(j: :)cmds}" )
+    _zhc_cfix+=( "gnu ${(j: :)cmds}" )
+  fi
+  # The options command style, through which _arguments runs --help: set
+  # over by something else, it is run without asking and unsandboxed
+  zstyle -s ':completion::complete:zhc-check:-:options' command v
+  if [[ $v != -_zhc_run ]]; then
+    reply+=( "  - the completion style ':completion:*:*:*:options' command is '${v:-unset}', not '-_zhc_run': --help is run without asking, and unsandboxed"
+             "    remove the zstyle that sets it, or load the plugin after it" )
+    _zhc_cfix+=( options )
+  fi
+  # The completer list: _zhc_fallback dropped by a completer style set later
+  zstyle -s ':zhc:cmd:-' fallback v || v=yes
+  if [[ $v == (yes|true|on|1) ]]; then
+    zstyle -g c ':completion:*' completer || c=( _complete _ignored )
+    if (( ! ${c[(Ie)_zhc_fallback]} )); then
+      reply+=(
+        "  - the completer list ($c) has no _zhc_fallback: when a command's own completion finds no options, nothing steps in"
+        "    add it after _complete: zstyle ':completion:*' completer ${${c/_complete/_complete _zhc_fallback}:-_complete _zhc_fallback _ignored}" )
+      _zhc_cfix+=( completer )
+    fi
+  fi
 }
 
 # zhc allow|deny|forget <command>...  zhc list  zhc cache [list|prune|clear]
@@ -1022,10 +1172,20 @@ zhc() {
       esac ;;
     clear-cache)
       zhc cache clear ;;
+    fixes)
+      # conflicts turned off with zhc doctor
+      local ff; _zhc_fixes_file; ff=$REPLY
+      case $1 in
+        (list|'') [[ -s $ff ]] && print -r -- "$(<$ff)" || print "no fixes (zhc doctor offers them)" ;;
+        (clear)
+          command rm -f -- $ff
+          print "fixes cleared: new shells keep your settings as they are" ;;
+        (*) print -u2 "usage: zhc fixes [list|clear]"; return 2 ;;
+      esac ;;
     *)
       print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc list  |  zhc explain <command> [subcommand...]"
       print -u2 "       zhc install-completion <command>  |  zhc generate [--print] <command>"
-      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor"
+      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor  |  zhc fixes [list|clear]"
       return 2 ;;
   esac
 }
@@ -1563,7 +1723,8 @@ _zhc_zhc() {
     'generate:write a zsh completion from what is read'
     'install-completion:install the zsh completion a tool prints itself'
     'cache:list, prune or clear the cache'
-    'doctor:show what the plugin can use here'
+    'doctor:show what the plugin can use here, and conflicts to turn off'
+    'fixes:list or clear the conflicts turned off with zhc doctor'
   )
   if (( CURRENT == 2 )); then
     _describe -t actions action actions
@@ -1585,6 +1746,8 @@ _zhc_zhc() {
       if [[ $PREFIX == -* ]]; then compadd -- --print
       elif [[ $words[CURRENT-1] == (generate|--print|-p) ]]; then _command_names -e
       fi ;;
+    (fixes)
+      (( CURRENT == 3 )) && compadd list clear ;;
     (cache)
       local -a cacts=(
         'list:list the cached commands'
