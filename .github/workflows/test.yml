@@ -120,7 +120,7 @@ jobs:
         with:
           usesh: true
           prepare: |
-            pkgin -y install zsh python312 coreutils
+            /usr/sbin/pkg_add zsh python312 coreutils
             ln -sf /usr/pkg/bin/python3.12 /usr/pkg/bin/python3
           run: ${{ env.TESTS }}
 
