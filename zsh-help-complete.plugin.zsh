@@ -35,8 +35,10 @@
 #   zstyle ':zhc:*' enabled no                # disable entirely
 #
 # The zhc command manages the answers: zhc allow|deny|forget <command>...,
-# zhc list, zhc clear-cache, zhc install-completion <command>. zhc explain <command> [subcommand...] shows
-# where its options come from and why (it runs nothing).
+# zhc list, zhc cache [list|clear], zhc install-completion <command>,
+# zhc generate [--print] <command>. zhc explain <command> [subcommand...]
+# shows where its options come from and why (it runs nothing); zhc doctor
+# shows what the plugin can use here.
 
 (( $+functions[compdef] )) || { print -u2 "zsh-help-complete: compinit is required"; return 1 }
 
@@ -178,6 +180,7 @@ _zhc_clean() {
     -e 's/,?[[:space:]]+---[^[:space:],]*//g' \
     -e 's/^([[:space:]]*)(-[[:alnum:]]) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*)(,[[:space:]]*|[[:space:]]+)(--[[:alnum:]][[:alnum:]_-]*(=[^[:space:],]+| \{[^}]*\}| <[^>]+>| [A-Z][A-Z0-9_-]*)?)/\1\5, \2 \3  /' \
     -e 's/([[:alnum:]_-]) \/ (--?[[:alnum:]])/\1, \2/g' \
+    -e 's/(--[[:alnum:]][[:alnum:]_-]*)\/(--?[[:alnum:]])/\1, \2/g' \
     -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/g' \
     -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (<[^>]+>) /\1\2=\3  /g' \
     -e ':a' -e 's/(--[[:alnum:]][[:alnum:]_-]*=\{[^},]*),/\1|/' -e 'ta')
@@ -250,15 +253,19 @@ _zhc_man() {
 
 # The fish completion file of a command ("tool.fish"), in fish's own and
 # the vendor completion directories (zstyle fish-dirs replaces the list)
+# reply = the directories searched for fish completion files (context $1)
+_zhc_fish_dirs() {
+  local d
+  zstyle -a $1 fish-dirs reply && return
+  reply=( ${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions )
+  for d in ${(s.:.)${XDG_DATA_DIRS:-/usr/local/share:/usr/share}} /opt/homebrew/share; do
+    reply+=( $d/fish/vendor_completions.d $d/fish/completions )
+  done
+}
 _zhc_fish_file() {
-  local d ctx=":zhc:cmd:$1"
+  local d
   local -a dirs
-  if ! zstyle -a $ctx fish-dirs dirs; then
-    dirs=( ${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions )
-    for d in ${(s.:.)${XDG_DATA_DIRS:-/usr/local/share:/usr/share}} /opt/homebrew/share; do
-      dirs+=( $d/fish/vendor_completions.d $d/fish/completions )
-    done
-  fi
+  _zhc_fish_dirs ":zhc:cmd:$1"; dirs=( $reply )
   for d in $dirs; do
     [[ -r ${~d}/$1.fish ]] && { REPLY=${~d}/$1.fish; return 0 }
   done
@@ -738,8 +745,182 @@ _zhc_install_completion() {
   print -r -- "installed $dir/_$name (from \"$name $sub\"); remove the file to undo"
 }
 
-# zhc allow|deny|forget <command>...  zhc list  zhc clear-cache
+# zhc generate [--print] <command>: writes a zsh completion of its own for
+# the command, from what this plugin reads (man page, fish completion file,
+# or with "man yes" its --help, sandboxed and with the timeout as usual): an
+# _arguments call with its options, their values and its subcommand names,
+# to keep, edit or share. It goes where install-completion puts files and
+# is loaded from then on; --print writes it to the terminal instead.
+_zhc_generate() {
+  setopt localoptions extendedglob
+  local print=0
+  [[ $1 == (-p|--print) ]] && { print=1; shift }
+  (( $# == 1 )) || { print -u2 "usage: zhc generate [--print] <command>"; return 2 }
+  local cmd=$1 name=${1:t} ctx=":zhc:cmd:${1:t}" file text src l cur optpart d o arg an act rep ex n posact dir out
+  local -a deny ents names vals specs cmds toks
+  _zhc_resolve ${~cmd}; file=$REPLY
+  [[ -n $file ]] || { print -u2 "zhc: $cmd: not found"; return 1 }
+  zstyle -a $ctx denylist deny || deny=( $_zhc_default_denylist )
+  (( ${deny[(Ie)$name]} )) && { print -u2 "zhc: $name is denylisted"; return 1 }
+  if [[ $cmd != */* ]] && _zhc_static $cmd; then
+    text=$REPLY src=$_zhc_static_src
+  else
+    _zhc_man_mode $ctx
+    if [[ $REPLY == only ]]; then
+      print -u2 "zhc: $name has no man page or fish completion (to read its --help: zstyle '$ctx' man yes)"
+      return 1
+    fi
+    if zstyle -T $ctx sandbox && ! _zhc_sandbox; then
+      print -u2 "zhc: no working sandbox (install bubblewrap, or zstyle '$ctx' sandbox no)"; return 1
+    fi
+    _zhc_help $file --help && [[ -n $REPLY ]] || { print -u2 "zhc: no help output from $name"; return 1 }
+    text=$REPLY src="$name --help"
+  fi
+  # One entry per option, as in _zhc_options
+  for l in "${(@f)text}"; do
+    if [[ $l == [[:space:]]#-* ]]; then
+      [[ -n $cur ]] && ents+=( "$cur" ); cur=$l
+    elif [[ -n $cur && $l == [[:space:]]##[^[:space:]]* ]]; then
+      cur+="  ${l##[[:space:]]#}"
+    else
+      [[ -n $cur ]] && ents+=( "$cur" ); cur=
+    fi
+  done
+  [[ -n $cur ]] && ents+=( "$cur" )
+  local -A seen zhc_prose_memo
+  for l in $ents; do
+    optpart=${${l##[[:space:]]#}%%[[:space:]][[:space:]]*}
+    d=${${l##[[:space:]]#}#$optpart}
+    d=${${d##[[:space:]]#}//\\/}
+    d=${${${${d//\[/(}//\]/)}//:/-}[1,200]}
+    # Not an option list but prose that starts with one ("--sort is
+    # specified."): a sentence, or three words in a row that aren't options
+    toks=( ${(s: :)${optpart//,/ }} ) ex=0
+    for n in $toks; do
+      if [[ $n == -* ]]; then ex=0
+      elif [[ $n == *. ]] || (( ++ex > 2 )); then ex=9; break
+      fi
+    done
+    (( ex == 9 )) && continue
+    # names; "--[no-]color" is --color and --no-color
+    toks=( ${(M)toks:#-*} )
+    names=()
+    for n in $toks; do
+      if [[ $n == (#b)--\[no-\]([[:alnum:]][[:alnum:]_-]#)* ]]; then
+        names+=( --$match[1] --no-$match[1] )
+      else
+        n=${${n%%\[*}%%=*}
+        [[ $n == (-[[:alnum:]]|--[[:alnum:]][[:alnum:]_-]#) ]] && names+=( $n )
+      fi
+    done
+    names=( ${names:#(${(j:|:)${(@k)seen}})} )
+    (( $#names )) || continue
+    for n in $names; do seen[$n]=1; done
+    o= arg=
+    if [[ $optpart =~ '(--[[:alnum:]][[:alnum:]_-]*)(\[?=)(\{[^}]*\}|<[^>]+>|[^][:space:],]+)' ]]; then
+      [[ $match[2] == '[=' ]] && o=opt || o=req; arg=$match[3]
+    elif [[ $optpart =~ '(^|[[:space:],])-[[:alnum:]] (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*)([[:space:],]|$)' ]]; then
+      o=req arg=$match[2]
+    fi
+    act= vals=()
+    if [[ -n $o ]]; then
+      if [[ $arg =~ '^\{([^}]*)\}$' ]]; then
+        vals=( ${(s:|:)${${match[1]//,/|}//[[:space:]]/}} )
+      elif [[ $l =~ '\[possible values: ([^]]*)\]' ]]; then
+        vals=( ${(s:,:)${match[1]//[[:space:]]/}} )
+      elif [[ $l =~ '\(choices: ([^)]*)\)' ]]; then
+        vals=( ${(Q)${(z)${${match[1]%%default:*}//,/ }}} )
+      else
+        _zhc_prose_values "$l" "${${arg#<}%>}" "$text"; vals=( $reply )
+      fi
+      if (( $#vals )); then act="(${(j: :)${(@q)vals}})"
+      elif [[ ${(L)arg//I/i} == *dir* ]]; then act='_files -/'
+      elif [[ ${(L)arg//I/i} == *(file|path)* ]]; then act=_files
+      else act=' '
+      fi
+      [[ $arg == \{* ]] && arg=value
+      an=${(L)${${${arg#<}%>}//:/-}}
+    fi
+    rep= ex=
+    [[ $d == (#i)*((can|may) be (repeated|given more than once|used more than once|specified more than once|used multiple times|given multiple times|specified multiple times)|repeatable)* ]] && rep='*'
+    [[ -z $rep ]] && (( $#names > 1 )) && ex="(${(j: :)names})"
+    for n in $names; do
+      if [[ -z $o ]]; then specs+=( "$ex$rep${n}[$d]" )
+      elif [[ $n == --* && $o == opt ]]; then specs+=( "$ex$rep$n=-[$d]::$an:$act" )
+      elif [[ $n == --* ]]; then specs+=( "$ex$rep$n=[$d]:$an:$act" )
+      else specs+=( "$ex$rep$n+[$d]:$an:$act" )
+      fi
+    done
+  done
+  _zhc_commands "$text"; cmds=( $reply )
+  _zhc_posaction "$text"; posact=${REPLY:-_default}
+  (( $#specs + $#cmds )) || { print -u2 "zhc: no options or subcommands found for $name ($src)"; return 1 }
+  out="#compdef $name"$'\n'
+  out+="# Generated by zsh-help-complete (zhc generate $name); source: $src."$'\n'
+  out+="# A completion of its own: edit it as you like; delete it to go back."$'\n'
+  if (( $#cmds )); then
+    out+="local -a cmds=("$'\n'
+    for n in $cmds; do out+="  ${(qq)n}"$'\n'; done
+    out+=")"$'\n'
+  fi
+  out+="_arguments -s -S"
+  for n in $specs; do out+=" \\"$'\n'"  ${(qq)n}"; done
+  if (( $#cmds )); then
+    out+=" \\"$'\n'"  '1:command:{_describe command cmds}' \\"$'\n'"  ${(qq):-*:arg:$posact}"
+  else
+    out+=" \\"$'\n'"  ${(qq):-*:arg:$posact}"
+  fi
+  out+=$'\n'
+  if (( print )); then print -rn -- "$out"; return 0; fi
+  _zhc_completions_dir; dir=$REPLY
+  if [[ -e $dir/_$name ]]; then
+    print -u2 "zhc: $dir/_$name exists; remove it first (or: zhc generate --print $name)"; return 1
+  fi
+  _zhc_mkdir $dir || { print -u2 "zhc: can't create $dir"; return 1 }
+  print -rn -- "$out" >| $dir/_$name || return 1
+  (( ${fpath[(Ie)$dir]} )) || fpath=( $dir $fpath )
+  unfunction _$name 2>/dev/null
+  autoload -Uz _$name
+  compdef _$name $name
+  print -r -- "wrote $dir/_$name (${#specs} option specs${cmds:+, ${#cmds} subcommands}; source: $src); remove the file to undo"
+}
+
+# zhc doctor: what this plugin can use here, and the settings in effect
+_zhc_doctor() {
+  setopt localoptions extendedglob
+  local v c dir
+  local -a dirs
+  autoload -Uz is-at-least
+  print -r -- "zsh:          $ZSH_VERSION${${(M)${:-$(is-at-least 5.9 || print x)}:#x}:+ (before 5.9: --opt[=ARG] is read as a plain option)}"
+  (( $+functions[compdef] )) && print "compinit:     loaded" || print "compinit:     NOT loaded (run compinit before sourcing the plugin)"
+  [[ ${_comps[-default-]} == _zhc_default ]] && print "plugin:       handles commands without a completion (-default-)" \
+    || print -r -- "plugin:       -default- is ${_comps[-default-]:-unset} (source the plugin after compinit, and after other plugins that set it)"
+  print "programs:"
+  for c in man col timeout gtimeout bwrap sandbox-exec; do
+    printf '  %-12s %s\n' "$c" "${commands[$c]:-not found}"
+  done
+  _zhc_man_mode ':zhc:cmd:-'; print -r -- "man:          $REPLY (only: man pages and fish files, nothing is run)"
+  zstyle -s ':zhc:cmd:-' sandbox v || v=yes
+  if [[ $v == (yes|true|on|1) ]]; then
+    _zhc_sandbox && print -r -- "sandbox:      yes, works (${reply[1]:t})" || print "sandbox:      yes, but none works here (install bubblewrap): --help is never run"
+  else
+    print "sandbox:      no (--help runs unsandboxed when allowed)"
+  fi
+  zstyle -T ':zhc:cmd:-' fish && v=yes || v=no
+  _zhc_fish_dirs ':zhc:cmd:-'
+  for dir in ${~reply}; do [[ -d $dir ]] && dirs+=( $dir ); done
+  print -r -- "fish:         $v (${#dirs} of ${#reply} directories exist${dirs:+: ${(j:, :)dirs}})"
+  zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
+  dir=${~dir}
+  print -r -- "cache:        $dir (${#${(@f)"$(print -l $dir/*(N.))"}:#} files)"
+  _zhc_completions_dir
+  print -r -- "completions:  $REPLY (${#${(@f)"$(print -l $REPLY/_*(N.))"}:#} files from install-completion/generate)"
+  print -r -- "LANG:         ${LC_ALL:-${LC_MESSAGES:-${LANG:-unset}}}"
+}
+
+# zhc allow|deny|forget <command>...  zhc list  zhc cache [list|clear]
 # zhc explain <command> [subcommand...]  zhc install-completion <command>
+# zhc generate [--print] <command>  zhc doctor
 zhc() {
   local action=$1 c dir; shift
   case $action in
@@ -764,11 +945,29 @@ zhc() {
     install-completion)
       (( $# == 1 )) || { print -u2 "usage: zhc install-completion <command>"; return 2 }
       _zhc_install_completion "$1" ;;
-    clear-cache)
+    generate)
+      _zhc_generate "$@" ;;
+    doctor)
+      _zhc_doctor ;;
+    cache)
       zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
-      command rm -rf -- ${~dir} && print "removed ${~dir}" ;;
+      dir=${~dir}
+      case $1 in
+        (list|'')
+          local f
+          for f in $dir/*(N.); do
+            print -r -- "${${${f:t}//\%\%/ }//\%//}"
+          done ;;
+        (clear)
+          command rm -rf -- $dir && print -r -- "removed $dir" ;;
+        (*) print -u2 "usage: zhc cache [list|clear]"; return 2 ;;
+      esac ;;
+    clear-cache)
+      zhc cache clear ;;
     *)
-      print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc explain <command> [subcommand...]  |  zhc install-completion <command>  |  zhc list  |  zhc clear-cache"
+      print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc list  |  zhc explain <command> [subcommand...]"
+      print -u2 "       zhc install-completion <command>  |  zhc generate [--print] <command>"
+      print -u2 "       zhc cache [list|clear]  |  zhc doctor"
       return 2 ;;
   esac
 }
@@ -779,6 +978,11 @@ zhc() {
 # aliases ("run, r", "update|upgrade"). Only lines with the indentation of
 # the first entry count, so wrapped descriptions are not taken as names.
 typeset -ga _zhc_names
+# Man page section names, also as translated man pages have them (German,
+# French, Spanish, Portuguese, Italian, Dutch, Polish, Turkish, Russian,
+# Ukrainian, Japanese, Chinese, Korean)
+typeset -g _zhc_h_synopsis='(SYNOPSIS|ÜBERSICHT|SINOPSIS|SINOPSE|SINOSSI|SAMENVATTING|SKŁADNIA|SÖZDİZİMİ|SÖZDİZİM|ÖZET|KULLANIM|ОБЗОР|СИНТАКСИС|СИНОПСИС|ВИКОРИСТАННЯ|書式|概要|用法|사용법|개요)'
+typeset -g _zhc_h_commands='(COMMANDS|BEFEHLE|KOMMANDOS|COMMANDES|ÓRDENES|ORDENES|COMANDOS|COMANDI|OPDRACHTEN|POLECENIA|KOMUTLAR|КОМАНДЫ|КОМАНДИ|コマンド|命令|명령)'
 _zhc_commands() {
   setopt localoptions extendedglob
   local line ind
@@ -786,8 +990,8 @@ _zhc_commands() {
   reply=() _zhc_names=()
   for line in "${(@f)1}"; do
     if [[ $line == [^[:space:]]* ]]; then   # a header ends the section
-      if [[ $line == (#i)(*command*|positional arguments):[[:space:]]# \
-         || $line == [[:upper:][:space:]]#COMMANDS[[:upper:][:space:]]# ]]; then
+      if [[ ${line//I/i} == (#i)(*command*|positional arguments):[[:space:]]# \
+         || $line == [[:upper:][:space:]]#${~_zhc_h_commands}[[:upper:][:space:]]# ]]; then
         [[ $line == (#i)positional* ]] && in=2 || in=1
         ind=
       else
@@ -925,9 +1129,9 @@ _zhc_posaction() {
   local -i in=0
   REPLY=
   for l in "${(@f)1}"; do
-    if [[ $l == SYNOPSIS[[:space:]]# ]]; then in=1; continue; fi
+    if [[ $l == ${~_zhc_h_synopsis}[[:space:]]# ]]; then in=1; continue; fi
     if (( in )); then
-      [[ $l == [A-Z]* ]] && break                 # the next man section
+      [[ $l == [^[:space:]]* ]] && break          # the next man section
       usage+=( "$l" )
     elif [[ $l == (#i)[[:space:]]#usage:* ]]; then
       usage+=( "${l#*:}" )
@@ -940,13 +1144,14 @@ _zhc_posaction() {
       # a placeholder right after "-o" is that option's value
       if [[ ( $prev != -* || $prev == *=* ) && $w != *=* ]]; then
         if [[ $w == \<*\> || $w == [A-Z][A-Z0-9_-]# ]]; then
-          w=${${w#\<}%\>}
+          # (lower case without (#i): in a Turkish locale "I" is not "i")
+          w=${(L)${${${w#\<}%\>}//I/i}}
           case $w in
-            ((#i)(dir|dirs|directory|directories|folder)) kinds+=( dir ) ;;
-            ((#i)(*file|*files|filename|*path|*paths|source|sources|dest|target|src|dst)) kinds+=( file ) ;;
-            ((#i)(host|hosts|hostname)) kinds+=( host ) ;;
-            ((#i)(url|urls|uri)) kinds+=( url ) ;;
-            ((#i)(user|users|username)) kinds+=( user ) ;;
+            (dir|dirs|directory|directories|folder) kinds+=( dir ) ;;
+            (*file|*files|filename|*path|*paths|source|sources|dest|target|src|dst) kinds+=( file ) ;;
+            (host|hosts|hostname) kinds+=( host ) ;;
+            (url|urls|uri) kinds+=( url ) ;;
+            (user|users|username) kinds+=( user ) ;;
           esac
         fi
       fi
@@ -1077,7 +1282,7 @@ _zhc_options() {
     if [[ $l == [[:space:]]#-* ]]; then
       [[ -n $cur ]] && ents+=( "$cur" ); cur=$l
     elif [[ -n $cur && $l == [[:space:]]##[^[:space:]]* ]]; then
-      cur+=" ${l##[[:space:]]#}"
+      cur+="  ${l##[[:space:]]#}"
     else
       [[ -n $cur ]] && ents+=( "$cur" ); cur=
     fi
@@ -1088,11 +1293,22 @@ _zhc_options() {
   # 'always', 'never', or 'auto'"). Long options get a pattern after "--"
   # (vargs); short ones ("-e ENV") a spec of their own (sargs), as
   # _arguments' "--" reads only whether long options take values.
-  local optpart arg sh d act
+  local optpart arg sh d act rep n an
+  local -a names
   local -A zhc_prose_memo
   for l in $ents; do
     optpart=${${l##[[:space:]]#}%%[[:space:]][[:space:]]*}
-    o= arg= sh= vals=()
+    o= arg= sh= vals=() rep=
+    d=${${l##[[:space:]]#}#$optpart}
+    d=${${d##[[:space:]]#}//\\/}
+    d=${${${d//\[/(}//\]/)}//:/-}
+    # Options that may be given more than once stay offered after use
+    if [[ $d == (#i)*((can|may) be (repeated|given more than once|used more than once|specified more than once|used multiple times|given multiple times|specified multiple times)|repeatable)* \
+          && $optpart != *\[no-\]* ]]; then
+      rep='*'
+      names=( ${${${(M)${(s: :)${optpart//,/ }}:#-*}%%\[*}%%=*} )
+      names=( ${(M)names:#(-[[:alnum:]]|--[[:alnum:]][[:alnum:]_-]#)} )
+    fi
     if [[ $optpart =~ '(--[[:alnum:]][[:alnum:]_-]*)\[?=(\{[^}]*\}|<[^>]+>|[^][:space:],]+)' ]]; then
       o=$match[1] arg=$match[2]
     fi
@@ -1104,7 +1320,10 @@ _zhc_options() {
       # new argparse, cobra, clap), unless it is optional ("--color[=WHEN]")
       sh=$match[2]
     fi
-    [[ -n $o || -n $sh ]] || continue
+    if [[ -z $o && -z $sh ]]; then
+      [[ -n $rep ]] && for n in $names; do sargs+=( "*${n}[$d]" ); done
+      continue
+    fi
     if [[ $arg =~ '^\{([^}]*)\}$' ]]; then                   # argparse {a,b}
       vals=( ${(s:|:)${${match[1]//,/|}//[[:space:]]/}} )
     elif [[ $l =~ '\[possible values: ([^]]*)\]' ]]; then    # clap
@@ -1118,17 +1337,23 @@ _zhc_options() {
     if (( $#vals )); then
       act="(${(j: :)${(@q)vals}})"
       [[ -n $o ]] && vargs+=( "$o(|\\[)=*:${o#--}:$act" )
-    elif [[ $arg == (#i)*dir* ]]; then act='_files -/'
-    elif [[ $arg == (#i)*(file|path)* ]]; then act=_files
+    elif [[ ${(L)arg//I/i} == *dir* ]]; then act='_files -/'
+    elif [[ ${(L)arg//I/i} == *(file|path)* ]]; then act=_files
     else act=' '
     fi
-    if [[ -n $sh ]]; then
-      d=${${l##[[:space:]]#}#$optpart}
-      d=${${d##[[:space:]]#}//\\/}
-      d=${${${d//\[/(}//\]/)}//:/-}
-      [[ $arg == \{* ]] && arg=value
-      sargs+=( "-${sh}[$d]:${(L)${${arg#<}%>}}:$act" )
+    [[ $arg == \{* || -z $arg ]] && arg=value
+    an=${(L)${${arg#<}%>}}
+    if [[ -n $rep ]]; then
+      for n in $names; do
+        if [[ $n == --* && $optpart == *$n\[=* ]]; then sargs+=( "*$n=-[$d]::$an:$act" )
+        elif [[ $n == --* && $n == $o ]]; then sargs+=( "*$n=[$d]:$an:$act" )
+        elif [[ $n == -$sh ]]; then sargs+=( "*${n}[$d]:$an:$act" )
+        else sargs+=( "*${n}[$d]" )
+        fi
+      done
+      continue
     fi
+    [[ -n $sh ]] && sargs+=( "-${sh}[$d]:$an:$act" )
   done
 
   # Complete as if "cmd sub" were the command: _call_program evals the help
@@ -1218,7 +1443,11 @@ _zhc_prefetch() {
   zstyle -s $ctx enabled v || v=yes
   [[ $v == (yes|true|on|1) ]] && zstyle -T $ctx prefetch && zstyle -T $ctx cache || return 0
   _zhc_man_mode $ctx; [[ $REPLY != no ]] || return 0
-  ( _zhc_man $cmd ) </dev/null >/dev/null 2>&1 &!
+  # Twice forked: this shell waits for the outer subshell at once, and the
+  # job itself is no child of it. So no SIGCHLD arrives later, in the
+  # middle of a completion (zsh crashed on that: "malloc(): recursive call"
+  # on OpenBSD, "corrupted double-linked list" with glibc).
+  ( _zhc_man $cmd </dev/null >/dev/null 2>&1 &! )
 }
 if [[ -o interactive ]]; then
   autoload -Uz add-zle-hook-widget

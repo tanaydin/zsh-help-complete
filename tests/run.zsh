@@ -139,6 +139,7 @@ how much
 .B sub
 the subcommand
 X
+MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from && mantests=1 || mantests=0
 cat > $tmp/man/man1/fakeman-sub.1 <<'X'
 .TH FAKEMAN-SUB 1
 .SH NAME
@@ -242,7 +243,14 @@ pass=0 fail=0
 # until the output goes quiet instead.)
 zmodload zsh/datetime
 complete_line() {
-  zpty z "env -i HOME=$tmp PATH=$tpath TERM=${zterm:-dumb} zsh -f -i"
+  # A slow VM (NetBSD in CI) can run out of pseudo terminals for a while,
+  # until those of the shells just closed are freed: wait for one
+  local -i try
+  for (( try = 1; try <= 60; try++ )); do
+    zpty z "env -i HOME=$tmp PATH=$tpath TERM=${zterm:-dumb} zsh -f -i" 2>/dev/null && break
+    (( try == 60 )) && print -u2 "complete_line: no pseudo terminal for 30 s"
+    sleep 0.5
+  done
   zpty -w z "PS1='> '; cd $tmp/files; autoload -U compinit; compinit -C -u -d $tmp/zcd"
   # (spelled so that the echo of this line doesn't contain the marker)
   zpty -w z "zhc_done() { zle -M ZHC_\${:-DONE} }; zle -N zhc_done; bindkey '^X%' zhc_done"
@@ -449,7 +457,8 @@ if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
   [[ -e $tmp/RAN_MAN && ${out[(I)*fakeman --from-help*]} -gt 0 ]]
   check "man no: the help output is used instead" $(( ! $? ))
 else
-  print "skip - man page tests (man can't render a page here)"
+  print "skip - man page tests (man can't render a page here):"
+  MANPATH=$tmp/man man 1 fakeman 2>&1 | head -5 | sed 's/^/    /'
 fi
 
 # Subcommand names
@@ -607,6 +616,93 @@ out=$(env -i HOME=$tmp PATH=$tpath zsh -fc "autoload -U compinit; compinit -u -d
 check "install-completion: the tool's script is kept" $(( ! $? ))
 complete_line 1 'fakegen --from'
 check "install-completion: a new shell uses it" $(( ${out[(I)*fakegen --from-own*]} ))
+
+# Two names in one ("--[no-]color", "--cache/--no-cache"), options that may
+# be repeated, and zhc generate / doctor / cache
+cat > $tmp/bin/fakerep <<'X'
+#!/bin/sh
+# handles --help
+cat <<H
+Usage: fakerep [options] DIR
+  --[no-]color          colorize
+  --cache/--no-cache    use the cache
+  -v, --verbose         more output; can be repeated
+  -I, --include=DIR     add DIR (may be given more than once)
+  --name=NAME           the name
+  --format=FMT          output format: one of json, yaml
+H
+X
+chmod +x $tmp/bin/fakerep
+complete_line 1 'fakerep --no-c'
+check "--[no-]color and --cache/--no-cache: both names" $(( ${out[(I)*--no-color*]} && ${out[(I)*--no-cache*]} && ! ${out[(I)*cache/--no*]} ))
+complete_line 1 'fakerep --include x --inc'
+check "repeatable: --include is offered again after use" $(( ${out[(I)*fakerep --include x --include*]} ))
+complete_line 1 'fakerep -v --verb'
+check "repeatable: --verbose after -v" $(( ${out[(I)*fakerep -v --verbose*]} ))
+complete_line 1 'fakerep --name x --na'
+check "not repeatable: --name is not offered again" $(( ! ${out[(I)*fakerep --name x --name*]} ))
+zcmd() {
+  env -i HOME=$tmp PATH=$tpath MANPATH=$tmp/man zsh -fc "
+    autoload -U compinit; compinit -u -d $tmp/zcd-zcmd
+    source $root/zsh-help-complete.plugin.zsh; $1" 2>&1
+}
+n=$(runs)
+out=$(zcmd "zhc generate --print fakerep")
+check "generate: default (man only): nothing for a tool without a man page, nothing run" $(( $(runs) == n && ${#out} > 0 ))
+[[ $out == *"man yes"* && $out != *_arguments* ]]; check "generate: says how to read --help" $(( ! $? ))
+out=$(zcmd "zstyle ':zhc:*' man yes; zstyle ':zhc:*' sandbox no; zhc generate --print fakerep")
+[[ $out == '#compdef fakerep'* && $out == *"'*--include=[add DIR"*":dir:_files -/'"* \
+   && $out == *"'(--color --no-color)--no-color[colorize]'"* && $out == *"'--format=[output format"*":fmt:(json yaml)'"* \
+   && $out == *"'*-v[more output"* && $out == *"'(--cache --no-cache)--cache[use the cache]'"* ]]
+check "generate --print: specs with values, repeats and alternatives" $(( ! $? ))
+print -r -- "$out" > $tmp/gen.zsh; zsh -n $tmp/gen.zsh
+check "generate: the file is valid zsh" $(( ! $? ))
+out=$(zcmd "zstyle ':zhc:*' man yes; zstyle ':zhc:*' sandbox no; zhc generate fakerep")
+gf=$tmp/.local/share/zsh-help-complete/completions/_fakerep
+complete_line 1 'fakerep --format=' 6 "zstyle ':zhc:*' man no"
+check "generate: a new shell uses the generated completion" $(( ${out[(I)*json*yaml*]} && $(grep -c '^#compdef fakerep' $gf 2>/dev/null) ))
+command rm -f $gf
+out=$(zcmd "zhc generate --print fakeman")
+[[ $out == '#compdef fakeman'* && $out == *"source: man page fakeman"* ]]; r=$?
+(( mantests )) && check "generate: from the man page, without man yes" $(( ! r ))
+# A translated man page (Turkish section names), and a Turkish locale,
+# where (#i) would not match "DIR" against "dir"
+printf '#!/bin/sh\ntouch %s/RAN_TR\n' $tmp > $tmp/bin/faketr; chmod +x $tmp/bin/faketr
+cat > $tmp/man/man1/faketr.1 <<'X'
+.TH FAKETR 1
+.SH AD
+faketr \- deneme
+.SH SÖZDİZİMİ
+\fBfaketr\fR [\fISEÇENEK\fR]... \fIDIR\fR
+.SH SEÇENEKLER
+.TP
+\fB\-a\fR, \fB\-\-ayrinti\fR
+daha çok çıktı
+.SH KOMUTLAR
+.TP
+.B kur
+kurar
+X
+if (( mantests )); then
+  trl=
+  for l in tr_TR.UTF-8 tr_TR.utf8; do
+    [[ $(LC_ALL=$l locale charmap 2>/dev/null) == UTF-8 ]] && { trl=$l; break }
+  done
+  complete_line 1 'faketr ' 6 "export MANPATH=$tmp/man${trl:+ LANG=$trl}; zstyle -d ':zhc:*' man"
+  check "translated man page: KOMUTLAR lists subcommands" $(( ${out[(I)*kur*kurar*]} ))
+  complete_line 1 'faketr --ayrinti a' 6 "export MANPATH=$tmp/man${trl:+ LANG=$trl}; zstyle -d ':zhc:*' man"
+  [[ ! -e $tmp/RAN_TR ]] && (( ${out[(I)*adir*]} && ! ${out[(I)*adfile*]} ))
+  check "translated man page: SÖZDİZİMİ names a DIR${trl:+ (in $trl)}" $(( ! $? ))
+fi
+
+out=$(zcmd "zhc doctor")
+[[ $out == *"zsh: "*$ZSH_VERSION* && $out == *"man: "*only* && $out == *"sandbox:"* && $out == *"fish:"* && $out == *"cache:"* ]]
+check "doctor: shows zsh, man mode, sandbox, fish, cache" $(( ! $? ))
+mkdir -p $tmp/.cache/zsh-help-complete; touch $tmp/.cache/zsh-help-complete/man%zzcached
+out=$(zcmd "zhc cache list")
+check "cache list: lists the cached commands" $(( ${#${(M)out:#*zzcached*}} ))
+out=$(zcmd "zhc cache clear")
+check "cache clear: removes the cache" $(( ! $(ls $tmp/.cache/zsh-help-complete 2>/dev/null | wc -l) ))
 
 complete_line 1 'fakedanger --'
 [[ -e $tmp/RAN ]]; check "denylisted command is not run with --help" $?
