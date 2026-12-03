@@ -720,6 +720,8 @@ X
 printf '#!/bin/sh\ntouch %s/RAN_CMDS\n' $tmp > $tmp/bin/fakecmds; chmod +x $tmp/bin/fakecmds
 cat > $tmp/man/man1/fakecmds-run.1 <<'X'
 .TH FAKECMDS-RUN 1
+.SH NAME
+fakecmds-run \- run it
 .SH OPTIONS
 .TP
 \fB\-\-fast\fR
@@ -746,10 +748,12 @@ Usage: fakekinds [OPTION]... FILE DIR
 H
 X
 chmod +x $tmp/bin/fakekinds
-complete_line 1 'fakekinds --host local'
-check "values: HOST completes host names" $(( ${out[(I)*localhost*]} ))
-complete_line 1 'fakekinds --user roo'
-check "values: USER completes user names" $(( ${out[(I)*fakekinds --user root*]} ))
+# (known names via zstyle: /etc/hosts and the users differ between systems)
+kinds="zstyle ':completion:*' hosts zzhost.example; zstyle ':completion:*' users zzuser"
+complete_line 1 'fakekinds --host zzh' 6 "$kinds"
+check "values: HOST completes host names" $(( ${out[(I)*fakekinds --host zzhost.example*]} ))
+complete_line 1 'fakekinds --user zzu' 6 "$kinds"
+check "values: USER completes user names" $(( ${out[(I)*fakekinds --user zzuser*]} ))
 complete_line 1 'fakekinds ad'
 check "arguments by position: the first (FILE) completes files" $(( ${out[(I)*adfile*]} ))
 complete_line 1 'fakekinds adfile.txt a'
