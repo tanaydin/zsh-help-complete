@@ -142,16 +142,27 @@ _zhc_help() {
   return 0
 }
 
-# REPLY = help text ($1) made fit for _arguments:
-# 1. drop lines that break _arguments (see above)
-# 2. "--tag TAG", "--env {a,b}", "--color <WHEN>", "--name string" (Go)
+# REPLY = help text ($1) made fit for _arguments (see its "--" part, which
+# reads an option line up to the first word that isn't an option):
+# 1. drop color codes and carriage returns
+# 2. drop lines that break _arguments (see above)
+# 3. "-e ENV, --env ENV" (argparse), "-f FILE, --file=FILE" (optparse),
+#    "-o FILE --output=FILE" (docopt) -> "-e, --env ENV" etc.: the value of
+#    the short option would end the line's options before the long one
+# 4. "--shout / --no-shout" (click) -> "--shout, --no-shout", same reason
+# 5. "--tag TAG", "--env {a,b}", "--color <WHEN>", "--name string" (Go)
 #    -> "--tag=TAG" etc., so _arguments knows the option takes a value
-# 3. "--env={a,b}" -> "--env={a|b}": _arguments splits help lines at
+# 6. "--env={a,b}" -> "--env={a|b}": _arguments splits help lines at
 #    commas ("-h, --help"), which would cut the option in two
 _zhc_clean() {
-  REPLY=$(print -r -- "$1" | command sed -E \
+  setopt localoptions extendedglob
+  local t=${1//$'\e'\[[0-9;]#m/}
+  t=${t//$'\r'/}
+  REPLY=$(print -r -- "$t" | command sed -E \
     -e '/(^|[[:space:],])--?[[:alnum:]][[:alnum:]_-]*\[[^=]/d' \
-    -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/' \
+    -e 's/(^|[[:space:],])(-[[:alnum:]]) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*)(,|[[:space:]]+-|[[:space:]][[:space:]]|$)/\1\2\4/' \
+    -e 's/([[:alnum:]_-]) \/ (--?[[:alnum:]])/\1, \2/g' \
+    -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/g' \
     -e ':a' -e 's/(--[[:alnum:]][[:alnum:]_-]*=\{[^},]*),/\1|/' -e 'ta')
 }
 

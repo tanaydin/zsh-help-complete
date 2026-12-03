@@ -172,6 +172,20 @@ else:
           "  completion   print a shell completion\n\nOptions:\n"
           "  --gen-opt    an option\n  --gen-more   another option")
 X
+# Help formats where the value of a short option comes before the long
+# option (argparse, optparse, docopt), click's "--a / --no-a", color codes
+# and CRLF line ends
+cat > $tmp/bin/fakecorner <<'X'
+#!/bin/sh
+# handles --help
+printf '%s\r\n' \
+  '  -e ENV, --env ENV     target env (argparse)' \
+  '  -f FILE, --file=FILE  read FILE (optparse)' \
+  '  -o FILE --output=FILE  Output file (docopt)' \
+  '  --shout / --no-shout  shout it (click)' \
+  '  --long LONG, --alias LONG   two long names with a value'
+printf '\033[1m  --colored\033[0m   colored help\n'
+X
 cat > $tmp/files/plain.sh <<X
 #!/bin/sh
 touch $tmp/RAN_PLAIN; echo "  --plain   plain option"
@@ -507,6 +521,12 @@ check "non-option word falls back to file completion" $(( ${out[(I)*file_one.txt
 complete_line 1 'fakehang --' 5
 check "hanging --help times out, shell does not freeze" $(( ! ${out[(I)*--never*]} ))
 check "timed-out result is not kept in a file" $(( ! $(cachefiles fakehang) ))
+
+complete_line 1 'fakecorner --'
+check "corner cases: -e ENV, --env ENV / -f FILE, --file=FILE / -o FILE --output=FILE" $(( ${out[(I)*--env*]} && ${out[(I)*--file*]} && ${out[(I)*--output*]} ))
+check "corner cases: --shout / --no-shout, a second long name, color codes" $(( ${out[(I)*--no-shout*]} && ${out[(I)*--alias*]} && ${out[(I)*--colored*]} ))
+complete_line 1 'fakecorner --env x --fi'
+check "corner cases: the short option's value form still marks --env as taking one" $(( ${out[(I)*fakecorner --env x --file*]} ))
 
 # A tool's own completion, "tool help sub", usage placeholders
 complete_line 1 'fakegen --gen-'
