@@ -3,7 +3,7 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
-## Unreleased
+## 0.7.0 (2026-12-04)
 
 ### Added
 - **`zhc generate` writes subcommands' options too**: a subcommand with a man page or fish completion of its own (`tool-sub` man page) gets an `_arguments` call of its own in the generated file. Subcommands are never run for it.
