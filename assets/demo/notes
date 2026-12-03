@@ -1,0 +1,5 @@
+#!/bin/sh
+# The demo's second tool. The plugin never runs it: its options come from
+# its fish completion file.
+echo "notes: this would do it for real" >&2
+exit 1

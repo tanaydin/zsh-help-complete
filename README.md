@@ -28,7 +28,7 @@ if there are no suggestions, zsh falls back to its normal behavior
 > macOS has `sandbox-exec` built in. Without a working sandbox nothing is run.
 > Read [Safety](#safety) before turning that on.
 
-![Demo: Tab completes a Python script's subcommands, options and option values, and mv --backup](assets/demo.gif)
+![Demo: with the default settings (nothing run), Tab completes subcommands, options and values from a man page and from a fish completion file; zhc explain, zhc generate, and mv --backup](assets/demo.gif)
 
 ```
 $ claude --sys<Tab>
@@ -421,8 +421,13 @@ the background, so even the first Tab finds it ready
 
 ## Demo
 
-The GIF above is recorded with [vhs](https://github.com/charmbracelet/vhs)
-(needs `vhs` and `ttyd`): run `vhs assets/demo.tape` from the repo root.
+The GIF above shows the default settings, where no program is run: `deploy`
+is completed from its man pages (subcommands, options, the values named in
+a description), `notes` from its fish completion file; then `zhc explain`
+and `zhc generate`, and the step-in when zsh's own `mv` completion finds
+nothing. The demo tools are in `assets/demo`. It is recorded with
+[vhs](https://github.com/charmbracelet/vhs) (needs `vhs` and `ttyd`): run
+`vhs assets/demo.tape` from the repo root.
 
 ## Tests
 

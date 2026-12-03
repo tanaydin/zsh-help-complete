@@ -987,7 +987,7 @@ typeset -g _zhc_h_commands='(COMMANDS|BEFEHLE|KOMMANDOS|COMMANDES|ÓRDENES|ORDEN
 _zhc_commands() {
   setopt localoptions extendedglob
   local line ind
-  local -i in=0
+  local -i in=0 dcol=0
   reply=() _zhc_names=()
   for line in "${(@f)1}"; do
     if [[ $line == [^[:space:]]* ]]; then   # a header ends the section
@@ -1003,9 +1003,24 @@ _zhc_commands() {
     (( in )) || continue
     [[ $line == [[:space:]]##\{*\}* ]] && { in=1; continue }   # argparse "{a,b}"
     (( in == 1 )) || continue
-    [[ $line =~ '^([[:space:]]+)([[:alnum:]][[:alnum:]_.:-]*)(((, ?|\|)[[:alnum:]][[:alnum:]_.:-]*)*)( [<[][^ ]*)*([[:space:]]{2,}(.*))?$' ]] || continue
+    # A man page's ".TP" entry with a long name: the description is on the
+    # next, further indented line
+    if [[ -n $ind && $line == ${ind}[[:space:]]##[^[:space:]]* && ${reply[-1]} == *[^\\]: ]]; then
+      reply[-1]+=${line##[[:space:]]#}
+      continue
+    fi
+    if [[ ! $line =~ '^([[:space:]]+)([[:alnum:]][[:alnum:]_.:-]*)(((, ?|\|)[[:alnum:]][[:alnum:]_.:-]*)*)( [<[][^ ]*)*([[:space:]]{2,}(.*))?$' ]]; then
+      # "status show ...": a name as long as the tag column, then one space
+      # (the description starts in the column of the others)
+      if [[ -n $ind && $line =~ '^([[:space:]]+)([[:alnum:]][[:alnum:]_.-]*) ([^[:space:]].*)$' \
+            && $match[1] == $ind ]] && (( dcol && ${#ind} + ${#match[2]} + 1 == dcol )); then
+        reply+=( "$match[2]:$match[3]" ); _zhc_names+=( $match[2] )
+      fi
+      continue
+    fi
     [[ -z $ind ]] && ind=$match[1]
     [[ $match[1] == $ind ]] || continue
+    (( ! dcol && ${#match[8]} )) && dcol=$(( ${#line} - ${#match[8]} ))
     reply+=( "${match[2]//:/\\:}:${match[8]}" )
     _zhc_names+=( $match[2] ${(s:,:)${${match[3]//[[:space:]]/}//|/,}} )
   done

@@ -1,8 +1,9 @@
 # Shell setup for the demo recording (assets/demo.tape): the plugin with its
-# default settings, so nothing is ever run; deploy has man pages
+# default settings, so nothing is ever run; deploy has man pages, notes a
+# fish completion file
 autoload -U compinit && compinit -u
 source $ZHC_ROOT/zsh-help-complete.plugin.zsh
 path=( $ZDOTDIR/bin $path )
-export MANPATH=$ZDOTDIR/man:
+export MANPATH=$ZDOTDIR/man: XDG_DATA_DIRS=$ZDOTDIR/share:/usr/share
 zstyle ':completion:*:descriptions' format '%F{yellow}%d%f'
 PROMPT='%F{cyan}~/project%f %F{magenta}❯%f '
