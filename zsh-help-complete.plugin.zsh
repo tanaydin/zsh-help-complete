@@ -201,6 +201,9 @@ _zhc_man() {
       text=$( { MANWIDTH=120 MANPAGER=cat PAGER=cat command man 1 $page \
                 || MANWIDTH=120 MANPAGER=cat PAGER=cat command man 8 $page } 2>/dev/null </dev/null )
       (( $+commands[col] )) && text=$(print -r -- "$text" | command col -bx)
+      # Bold and underline are "X<BS>X" and "_<BS>X": keep the last character
+      # (what col -b does, for systems without col, like Alpine)
+      text=${text//?$'\b'/}
       text=${text//(‐|‑|−)/-}             # typographic hyphens -> "-"
       _zhc_clean "$text"; text=$REPLY
       # (not in (( )): it would join the lines before matching)

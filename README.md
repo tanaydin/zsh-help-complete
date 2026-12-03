@@ -252,7 +252,8 @@ when that completion finds nothing for a word starting with `-` does the
 plugin step in and read the options from the man page (or, with `man yes`,
 from the help output, asking first). For example, zsh 5.9's `_mv` declares `--backup=` as taking a
 separate argument, so `mv --backup --<Tab>` normally suggests nothing; with
-this plugin it lists mv's options. This works through a `_zhc_fallback`
+this plugin it lists mv's options (this step-in needs zsh 5.9 or later; on
+5.8 it doesn't happen). This works through a `_zhc_fallback`
 completer that the plugin inserts after `_complete` in the `completer` style.
 If you set that style after loading the plugin, add `_zhc_fallback` after
 `_complete` yourself:

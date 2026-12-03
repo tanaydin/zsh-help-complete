@@ -169,7 +169,8 @@ elif a[:1] == ["build"]:
     print("  --via-sub-help   from fakegen build --help")
 else:
     print("Usage: fakegen [OPTIONS] DIR\nCommands:\n  build        build it\n"
-          "  completion   print a shell completion\n  --gen-opt    an option")
+          "  completion   print a shell completion\n\nOptions:\n"
+          "  --gen-opt    an option\n  --gen-more   another option")
 X
 cat > $tmp/files/plain.sh <<X
 #!/bin/sh
@@ -228,8 +229,17 @@ check() { # name, condition result
   if (( $2 )); then print "ok   - $1"; (( pass++ )); else print "FAIL - $1\n---\n$out\n---"; (( fail++ )); fi
 }
 
-complete_line 0 'fakebroken --al'
-check "baseline: _gnu_generic errors on malformed help" $(( ${out[(I)*invalid option definition*]} ))
+# zsh 5.9 behavior: its _gnu_generic errors on malformed help, and _complete
+# returns non-zero when an own completion finds nothing (on 5.8 it doesn't,
+# so the completers after it, like _zhc_fallback, aren't tried)
+autoload -U is-at-least
+is-at-least 5.9 && zsh59=1 || zsh59=0
+if (( zsh59 )); then
+  complete_line 0 'fakebroken --al'
+  check "baseline: _gnu_generic errors on malformed help" $(( ${out[(I)*invalid option definition*]} ))
+else
+  print "skip - zsh 5.9 baseline (_gnu_generic) and own-completion fallback tests on zsh $ZSH_VERSION"
+fi
 
 complete_line 1 'fakebroken --al'
 check "--alpha is suggested despite malformed help lines" $(( ${out[(I)*fakebroken --alpha*]} && ! ${out[(I)*invalid option*]} ))
@@ -409,8 +419,10 @@ check "help-options: the flag listing the most options wins (-hh)" $(( ${out[(I)
 complete_line 1 './localtool --ba' 6 "zstyle ':zhc:*' allow-paths no"
 check "allow-paths no: executable given by path is not run" $(( ! ${out[(I)*localtool --basic*]} ))
 
-complete_line 1 'fakemv --backup --' 6 "source $tmp/comp.zsh"
-check "own completion finds nothing: options read from help (fakemv --backup --)" $(( ${out[(I)*fakemv --backup --verbose*]} ))
+if (( zsh59 )); then
+  complete_line 1 'fakemv --backup --' 6 "source $tmp/comp.zsh"
+  check "own completion finds nothing: options read from help (fakemv --backup --)" $(( ${out[(I)*fakemv --backup --verbose*]} ))
+fi
 
 complete_line 1 'fakemv --backup --' 6 "source $tmp/comp.zsh; zstyle ':zhc:*' fallback no"
 check "fallback no: own completion is left alone" $(( ! ${out[(I)*fakemv --backup --verbose*]} ))
@@ -419,7 +431,7 @@ complete_line 1 'fakegood --' 6 "source $tmp/comp.zsh"
 [[ ! -e $tmp/RAN_GOOD && ${out[(I)*fakegood --good*]} -gt 0 ]]
 check "working own completion is used, command is not run" $(( ! $? ))
 
-if [[ -x /bin/mv || -x /usr/bin/mv ]] && mv --help 2>/dev/null | grep -q -- '--backup\['; then
+if (( zsh59 )) && [[ -x /bin/mv || -x /usr/bin/mv ]] && mv --help 2>/dev/null | grep -q -- '--backup\['; then
   complete_line 1 'mv --backup --verb'
   check "real mv: --backup --verb completes to --verbose" $(( ${out[(I)*mv --backup --verbose*]} ))
 fi
@@ -457,7 +469,7 @@ check "explain: man yes: --help would run, asking first" $(( ${out[(I)answer:*as
 check "explain: runs nothing" $(( $(runs) == n ))
 out=( "${(@f)$(explain '' fakedanger)}" )
 check "explain: denylist" $(( ${out[(I)result:*denylist*]} ))
-out=( "${(@f)$(explain "zstyle ':zhc:*' man yes" ./plain.sh)}" )
+out=( "${(@f)$(explain "zstyle ':zhc:*' man yes" $tmp/files/plain.sh)}" )
 check "explain: script check" $(( ${out[(I)result:*script check*]} ))
 if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
   out=( "${(@f)$(explain '' 'fakeman sub')}" )
@@ -478,8 +490,8 @@ complete_line 1 'fakegen build --via' 6 "zstyle ':zhc:cmd:fakegen' subcommand-he
 check "subcommand-help help: 'fakegen help build' is read" $(( ${out[(I)*--via-help-sub*]} && ! ${out[(I)*--via-sub-help*]} ))
 complete_line 1 'fakegen --gen-opt a'
 check "usage names a DIR: arguments complete directories only" $(( ${out[(I)*adir*]} && ! ${out[(I)*adfile*]} ))
-env -i HOME=$tmp PATH=$tpath zsh -fc "autoload -U compinit; compinit -u -d $tmp/zcd-inst
-  source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' sandbox no; zhc install-completion fakegen" >/dev/null 2>&1
+out=$(env -i HOME=$tmp PATH=$tpath zsh -fc "autoload -U compinit; compinit -u -d $tmp/zcd-inst
+  source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' sandbox no; zhc install-completion fakegen" 2>&1)
 [[ $(head -1 $tmp/.local/share/zsh-help-complete/completions/_fakegen 2>/dev/null) == '#compdef fakegen' ]]
 check "install-completion: the tool's script is kept" $(( ! $? ))
 complete_line 1 'fakegen --from'
