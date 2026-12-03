@@ -2,8 +2,15 @@ name: test
 
 on:
   push:
+    paths-ignore: ['**.md', 'assets/**', 'LICENSE', '.github/ISSUE_TEMPLATE/**']
   pull_request:
+    paths-ignore: ['**.md', 'assets/**', 'LICENSE', '.github/ISSUE_TEMPLATE/**']
   workflow_dispatch:
+
+# A newer push to the same branch cancels the run still going for the older one
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -82,7 +89,9 @@ jobs:
   # BSDs, in VMs. BSD sed, man (mandoc on FreeBSD/OpenBSD), no bwrap;
   # zsh and python come from packages under /usr/local or /usr/pkg.
   # ("uses" can't take an expression, hence one step per system.)
+  # The VM and Windows jobs are the slowest: not on pull requests
   bsd:
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -135,6 +144,7 @@ jobs:
   # Windows: zsh under MSYS2 (Cygwin based). Experimental: zpty, man and
   # process handling there differ the most, so a failure doesn't fail CI yet.
   windows:
+    if: github.event_name != 'pull_request'
     name: windows (msys2)
     runs-on: windows-latest
     continue-on-error: true

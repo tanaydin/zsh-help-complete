@@ -200,27 +200,37 @@ X
 chmod +x $tmp/bin/* $tmp/files/*.(sh|py) $tmp/files/localtool $tmp/fakever.v2 $tmp/fakeask.v2
 
 pass=0 fail=0
-# $1: load plugin (1/0)  $2: line to type  $3: seconds to wait  $4: extra setup
+# $1: load plugin (1/0)  $2: line to type  $3: most seconds to wait  $4: extra setup
 # $5: optional first step, typed and completed (output kept) before $2
 # -> puts the output in $out
+# After Tab, ^X% is typed: zle handles keys in order, so its widget prints
+# ZHC_DONE only once the completion has finished. Waiting for that instead
+# of a fixed time keeps each test short. (A first-run question would read
+# ^X% as its answer; the first step ($5) of the ask tests therefore waits
+# until the output goes quiet instead.)
+zmodload zsh/datetime
 complete_line() {
   zpty z "env -i HOME=$tmp PATH=$tpath TERM=${zterm:-dumb} zsh -f -i"
-  zpty -w z "PS1='> '; cd $tmp/files; autoload -U compinit; compinit -u -d $tmp/zcd"
+  zpty -w z "PS1='> '; cd $tmp/files; autoload -U compinit; compinit -C -u -d $tmp/zcd"
+  zpty -w z "zhc_done() { zle -M ZHC_DONE }; zle -N zhc_done; bindkey '^X%' zhc_done"
   (( $1 )) && zpty -w z "source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' denylist fakedanger; zstyle ':zhc:*' ask no; zstyle ':zhc:*' man yes; zstyle ':zhc:*' sandbox no"
   (( $1 )) || zpty -w z "compdef _gnu_generic fakebroken"
   [[ -n $4 ]] && zpty -w z "$4"
   zpty -w z "print SETUP_DONE"
   local junk; zpty -r -t z junk '*SETUP_DONE*SETUP_DONE*' 
-  out=; local chunk deadline
+  out=; local chunk
+  local -F start last
   if [[ -n $5 ]]; then
     zpty -w -n z "$5"$'\t'
-    deadline=$(( SECONDS + 3 ))
-    while (( SECONDS < deadline )); do zpty -r -t z chunk && out+=$chunk || sleep 0.2; done
+    start=$EPOCHREALTIME last=$EPOCHREALTIME
+    while (( EPOCHREALTIME - start < 3 && EPOCHREALTIME - last < 1 )); do
+      if zpty -r -t z chunk; then out+=$chunk; last=$EPOCHREALTIME; else sleep 0.05; fi
+    done
   fi
-  zpty -w -n z "$2"$'\t'
-  deadline=$(( SECONDS + ${3:-6} ))
-  while (( SECONDS < deadline )); do
-    zpty -r -t z chunk && out+=$chunk || sleep 0.2
+  zpty -w -n z "$2"$'\t\C-x%'
+  start=$EPOCHREALTIME
+  while (( EPOCHREALTIME - start < ${3:-6} )) && [[ $out != *ZHC_DONE* ]]; do
+    if zpty -r -t z chunk; then out+=$chunk; else sleep 0.05; fi
   done
   zpty -d z
   out=${out//$'\e'\[[0-9;?]#[a-zA-Z]/}
