@@ -242,9 +242,16 @@ pass=0 fail=0
 # ^X% as its answer; the first step ($5) of the ask tests therefore waits
 # until the output goes quiet instead.)
 zmodload zsh/datetime
+# Each completion runs in a subshell, which gives back its output: what a
+# pseudo terminal session leaves behind (OpenBSD stopped this script, silently,
+# at the 122nd: it allows a process 128 open files by default) goes away with
+# it, and a crash there is a failed check, not the end of the run.
 complete_line() {
   # ZHC_TRACE=1: say which line is being completed (to find where a run stops)
   [[ -n $ZHC_TRACE ]] && print -u2 "trace: $2"
+  out=$(_complete_line_run "$@")
+}
+_complete_line_run() {
   # A slow VM (NetBSD in CI) can run out of pseudo terminals for a while,
   # until those of the shells just closed are freed: wait for one
   local -i try
@@ -281,6 +288,7 @@ complete_line() {
   done
   zpty -d z
   out=${out//$'\e'\[[0-9;?]#[a-zA-Z]/}
+  print -rn -- "$out"
 }
 check() { # name, condition result
   if (( $2 )); then print "ok   - $1"; (( pass++ )); else print "FAIL - $1\n---\n$out\n---"; (( fail++ )); fi
@@ -781,6 +789,17 @@ check "cache prune: removes entries of gone commands and the old format, keeps t
 out=$(zcmd "zhc doctor")
 [[ $out == *"zsh: "*$ZSH_VERSION* && $out == *"man: "*only* && $out == *"sandbox:"* && $out == *"fish:"* && $out == *"cache:"* ]]
 check "doctor: shows zsh, man mode, sandbox, fish, cache" $(( ! $? ))
+[[ $out == *"conflicts:    none"* ]]
+check "doctor: no conflicts with the plugin alone" $(( ! $? ))
+out=$(zcmd "source $root/zsh-help-complete.plugin.zsh; compdef _gnu_generic zzgnu; zstyle ':completion:*' completer _complete _approximate; zhc doctor")
+[[ $out == *"conflicts:    3 "* && $out == *"loaded 2 times"* && $out == *"compdef -d zzgnu"* \
+   && $out == *"completer _complete _zhc_fallback _approximate"* ]]
+check "doctor: points out a second load, _gnu_generic commands and a completer list without _zhc_fallback" $(( ! $? ))
+zcmd "compdef _gnu_generic zzgnu; _zhc_fix_add gnu zzgnu; _zhc_fix_add completer" >/dev/null
+out=$(zcmd "compdef _gnu_generic zzgnu; zstyle ':completion:*' completer _complete _approximate; _zhc_fixes_hook
+  print -r -- \"gnu=\${_comps[zzgnu]:-none}\"; zstyle -L ':completion:\\*' completer; zhc fixes clear")
+[[ $out == *"gnu=none"* && $out == *"_complete _zhc_fallback _approximate"* && ! -e $tmp/.config/zsh-help-complete/fixes ]]
+check "fixes: conflicts turned off with zhc doctor stay off in new shells; zhc fixes clear undoes them" $(( ! $? ))
 mkdir -p $tmp/.cache/zsh-help-complete; touch $tmp/.cache/zsh-help-complete/man%zzcached
 out=$(zcmd "zhc cache list")
 check "cache list: lists the cached commands" $(( ${#${(M)out:#*zzcached*}} ))
