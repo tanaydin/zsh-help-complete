@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks! The plugin reads each command's help output with heuristics, so
+        Thanks! The plugin reads each command's man page or help output with heuristics, so
         real examples of help formats it gets wrong are the most useful reports.
   - type: input
     id: command
@@ -33,6 +33,12 @@ body:
         Got:      a list of files
     validations:
       required: true
+  - type: textarea
+    id: explain
+    attributes:
+      label: zhc explain
+      description: Output of `zhc explain <command> [subcommand...]` (it runs nothing).
+      render: text
   - type: input
     id: versions
     attributes:

@@ -16,21 +16,24 @@
 #   zstyle ':zhc:*' denylist rm dd mkfs shutdown   # never run with --help
 #   zstyle ':zhc:*' denylist rm 'mytool deploy'    # entries may name a subcommand
 #   zstyle ':zhc:*' subcommands no            # complete "tool sub --" from "tool --help", not "tool sub --help"
+#   zstyle ':zhc:cmd:go' subcommand-help help # subcommand help is "go help build", not "go build --help"
 #   zstyle ':zhc:*' ignore '--foo*'           # option patterns to drop (default none)
 #   zstyle ':zhc:*' allow-paths no            # never run executables given by path (./x)
 #   zstyle ':zhc:*' script-check no           # run scripts even without signs of --help handling
 #   zstyle ':zhc:*' fallback no               # don't step in when a command's own completion finds nothing
-#   zstyle ':zhc:*' cache no                  # don't keep parsed help output in files
+#   zstyle ':zhc:*' cache no                  # don't keep parsed help output and man pages in files
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' sandbox no                # run help outside the sandbox (default: read-only, no network, via bwrap / sandbox-exec)
 #   zstyle ':zhc:*' ask no                    # don't ask before running a program the first time
 #   zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions   # where answers are kept (default)
+#   zstyle ':zhc:*' suggest-completion no     # don't point out "tool completion zsh"
 #   zstyle ':zhc:*' enabled no                # disable entirely
 #
 # The zhc command manages the answers: zhc allow|deny|forget <command>...,
-# zhc list, zhc clear-cache.
+# zhc list, zhc clear-cache, zhc install-completion <command>. zhc explain <command> [subcommand...] shows
+# where its options come from and why (it runs nothing).
 
 (( $+functions[compdef] )) || { print -u2 "zsh-help-complete: compinit is required"; return 1 }
 
@@ -70,9 +73,9 @@ _zhc_run() {
 typeset -g _zhc_memo_key _zhc_memo_text
 _zhc_help() {
   setopt localoptions extendedglob
-  local t h out best st to key cf dir sb ctx=":zhc:cmd:${1:t}"
+  local t h out best st to key cf dir sb subhelp ctx=":zhc:cmd:${1:t}"
   local -i n max=-1 timedout=0
-  local -a helps lines cached pre
+  local -a helps lines cached pre run
   zstyle -s $ctx timeout t || t=5
   zstyle -a $ctx help-options helps || helps=( $_zhc_default_help_options )
   zstyle -s $ctx sandbox sb || sb=yes
@@ -85,7 +88,12 @@ _zhc_help() {
 
   _zhc_resolve $1; h=$REPLY
   _zhc_stamp $h
-  key="v2|$h|$REPLY|$helps|$t|$sb|${argv[2,-1]}"
+  # "tool help sub" instead of "tool sub --help" (zstyle subcommand-help help)
+  run=( "$@" )
+  if (( $# > 1 )) && zstyle -s $ctx subcommand-help subhelp; then
+    run=( $1 ${=subhelp} "${(@)argv[2,-1]}" ) helps=( '' )
+  fi
+  key="v2|$h|$REPLY|$helps|$t|$sb|$subhelp|${argv[2,-1]}"
   # The same help is wanted twice per Tab (by _zhc_options and _arguments)
   [[ $key == $_zhc_memo_key ]] && { REPLY=$_zhc_memo_text; return 0 }
 
@@ -112,11 +120,11 @@ _zhc_help() {
   if (( $+commands[timeout] )); then to=timeout
   elif (( $+commands[gtimeout] )); then to=gtimeout
   fi
-  for h in $helps; do
+  for h in "${helps[@]}"; do
     if [[ -n $to ]]; then
-      out=$($to -k 1 "$t" $pre "$@" $h </dev/null 2>&1); st=$?
+      out=$($to -k 1 "$t" $pre $run $h </dev/null 2>&1); st=$?
     else
-      out=$($pre "$@" $h </dev/null 2>&1); st=$?
+      out=$($pre $run $h </dev/null 2>&1); st=$?
     fi
     _zhc_clean "$out"; out=$REPLY
     lines=( ${(M)${(f)out}:#[[:space:]]#-*} ); n=$#lines
@@ -166,10 +174,28 @@ _zhc_man_mode() {
 typeset -gA _zhc_man_cache
 _zhc_man() {
   setopt localoptions extendedglob
-  local page=$1 text
+  local page=$1 text mpath key dir cf ctx=":zhc:cmd:${1:t}"
+  local -a cached
   REPLY=
   [[ -n $page && $page != */* ]] || return 1
   (( $# > 1 )) && page+=-${(j:-:)argv[2,-1]}
+  if (( ! ${+_zhc_man_cache[$page]} )) && (( $+commands[man] )); then
+    # The parsed page is also kept in a file, keyed by the man page file and
+    # its stamp, so a new shell doesn't render it again ("man -w" only finds
+    # the file; where it isn't supported, the page is rendered every time)
+    mpath=$( { command man -w 1 $page || command man -w 8 $page } 2>/dev/null </dev/null )
+    mpath=${mpath%%$'\n'*}
+    if [[ -f $mpath ]] && zstyle -T $ctx cache; then
+      _zhc_stamp $mpath
+      key="m1|$mpath|$REPLY|$LANG|$LC_ALL|$LC_MESSAGES"
+      zstyle -s $ctx cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
+      cf=${~dir}/man%${page//\//%}
+      if [[ -r $cf ]]; then
+        cached=( "${(@f)$(<$cf)}" )
+        [[ $cached[1] == $key ]] && _zhc_man_cache[$page]=${(F)cached[2,-1]}
+      fi
+    fi
+  fi
   if (( ! ${+_zhc_man_cache[$page]} )); then
     if (( $+commands[man] )); then
       text=$( { MANWIDTH=120 MANPAGER=cat PAGER=cat command man 1 $page \
@@ -180,6 +206,10 @@ _zhc_man() {
       # (not in (( )): it would join the lines before matching)
       local -a optlines=( ${(M)${(f)text}:#[[:space:]]#-*} )
       (( $#optlines )) || text=
+      if [[ -n $cf ]] && command mkdir -p -m 700 ${cf:h} 2>/dev/null; then
+        print -r -- "$key"$'\n'"$text" >| $cf.$$ 2>/dev/null \
+          && command mv -f $cf.$$ $cf 2>/dev/null
+      fi
     fi
     _zhc_man_cache[$page]=$text
   fi
@@ -295,6 +325,28 @@ _zhc_record() {
   print -rl -- $keep >| $df.$$ && command mv -f $df.$$ $df
 }
 
+# REPLY = the answer given for a file with stamp $2: allowed, once (this
+# shell), never, not-now (this shell), changed (allowed, but the file has
+# changed since) or none
+_zhc_answer() {
+  local file=$1 stamp=$2 line
+  local -a f
+  REPLY=none
+  [[ ${_zhc_session_ok[$file]} == $stamp ]] && { REPLY=once; return }
+  (( ${+_zhc_session_no[$file]} )) && { REPLY=not-now; return }
+  _zhc_decisions_file
+  [[ -r $REPLY ]] || { REPLY=none; return }
+  local df=$REPLY
+  REPLY=none
+  for line in "${(@f)$(<$df)}"; do
+    f=( "${(@ps:\t:)line}" )
+    [[ $f[3] == $file ]] || continue
+    [[ $f[1] == deny ]] && { REPLY=never; return }
+    [[ $f[1] == allow && $f[2] == $stamp ]] && { REPLY=allowed; return }
+    REPLY=changed
+  done
+}
+
 # Returns 0 when the program may be run. Asks the user the first time, and
 # again when the program changed since it was allowed.
 # $1: resolved file  $2: the command as typed  $3: zstyle context
@@ -306,18 +358,12 @@ _zhc_allowed() {
   zstyle -T $ctx ask || return 0
   [[ -n $file ]] || return 1   # unknown program: never run without asking
   _zhc_stamp $file; stamp=$REPLY
-  [[ ${_zhc_session_ok[$file]} == $stamp ]] && return 0
-  (( ${+_zhc_session_no[$file]} )) && return 1
-  _zhc_decisions_file; df=$REPLY
-  if [[ -r $df ]]; then
-    for line in "${(@f)$(<$df)}"; do
-      f=( "${(@ps:\t:)line}" )
-      [[ $f[3] == $file ]] || continue
-      [[ $f[1] == deny ]] && return 1
-      [[ $f[1] == allow && $f[2] == $stamp ]] && return 0
-      changed=1
-    done
-  fi
+  _zhc_answer $file $stamp
+  case $REPLY in
+    (allowed|once) return 0 ;;
+    (never|not-now) return 1 ;;
+    (changed) changed=1 ;;
+  esac
   (( $4 )) && return 1
   show="\"$show --help\""
   [[ ${~2} == $file ]] || show+=" ($file)"
@@ -337,7 +383,167 @@ _zhc_allowed() {
   esac
 }
 
+# zhc explain <command> [subcommand...]: where its options would come from
+# and why. Runs nothing (man pages are read, which runs no program).
+_zhc_explain() {
+  setopt localoptions extendedglob
+  local cmd=$1 ctx=":zhc:cmd:${1:t}" v file mm sb dir cf trust=full
+  local -a subs=( ${argv[2,-1]} ) deny opts
+  local -i bypath=0
+  [[ $cmd == */* ]] && bypath=1
+  print -r -- "command:     $cmd${subs:+ $subs}"
+  _zhc_resolve ${~cmd}; file=$REPLY
+  print -r -- "file:        ${file:-not found}"
+  if [[ -n ${_comps[${cmd:t}]} && ${_comps[${cmd:t}]} != _zhc_default ]]; then
+    print -r -- "completion:  ${_comps[${cmd:t}]} (its own; this plugin steps in only when it finds nothing)"
+  fi
+  zstyle -s $ctx enabled v || v=yes
+  [[ $v == (yes|true|on|1) ]] || { print "result:      nothing (enabled no)"; return }
+  [[ -n $file ]] || { print "result:      nothing (command not found)"; return }
+  zstyle -a $ctx denylist deny || deny=( $_zhc_default_denylist )
+  if (( ${deny[(Ie)${cmd:t}]} || ${deny[(Ie)${cmd:t}${subs:+ $subs}]} )); then
+    print "result:      nothing (denylist)"; return
+  fi
+
+  _zhc_man_mode $ctx; mm=$REPLY
+  if [[ $mm != no ]] && _zhc_man ${~cmd} $subs; then
+    opts=( ${(u)${(M)${=${(M)${(f)REPLY}:#[[:space:]]#-*}}:#-[[:alnum:]-]*}%%[=,\[]*} )
+    print -r -- "man page:    ${cmd:t}${subs:+-${(j:-:)subs}} ($#opts options: ${(j:, :)opts[1,8]}${opts[9]:+, ...})"
+    print -r -- "result:      options from the man page; nothing is run (man $mm)"
+    _zhc_posaction "$REPLY"
+    [[ -n $REPLY ]] && print -r -- "arguments:   $REPLY (from the SYNOPSIS)"
+    _zhc_man ${~cmd} $subs; _zhc_commands "$REPLY"
+    (( ! $#subs && ${_zhc_names[(I)completions#]} )) \
+      && print -r -- "tip:         it can print its own zsh completion: zhc install-completion ${cmd:t}"
+    return
+  fi
+  if [[ $mm == no ]]; then
+    print -r -- "man page:    not read (man no)"
+  else
+    print -r -- "man page:    none for ${cmd:t}${subs:+-${(j:-:)subs}}"
+  fi
+  if [[ $mm == only ]]; then
+    print -r -- "result:      nothing; man only (the default) never runs a program."
+    print -r -- "             To read its --help: zstyle '$ctx' man yes"
+    return
+  fi
+
+  # The help output would be run
+  local show="$cmd${subs:+ $subs} --help" subhelp
+  (( $#subs )) && zstyle -s $ctx subcommand-help subhelp && show="$cmd $subhelp $subs"
+  if (( bypath )); then
+    zstyle -s $ctx allow-paths v || v=yes
+    [[ $v == (yes|true|on|1) ]] || { print "result:      nothing (allow-paths no)"; return }
+  fi
+  if zstyle -T $ctx script-check; then
+    _zhc_trust $file $bypath; trust=$REPLY
+    case $trust in
+      (full) print "script:      passed" ;;
+      (top)  print "script:      only \"$cmd --help\" may run (subcommands are never run)" ;;
+      (none) print "script:      failed (no sign of handling --help)" ;;
+    esac
+    [[ $trust == none ]] && { print "result:      nothing (script check)"; return }
+    (( $#subs )) && [[ $trust != full ]] && show="$cmd --help"
+  fi
+  zstyle -s $ctx sandbox sb || sb=yes
+  if [[ $sb == (yes|true|on|1) ]]; then
+    if _zhc_sandbox; then
+      print -r -- "sandbox:     on ($reply[1])"
+    else
+      print -r -- "sandbox:     on, but no working bwrap or sandbox-exec"
+      print -r -- "result:      nothing (install bubblewrap, or zstyle '$ctx' sandbox no)"
+      return
+    fi
+  else
+    print -r -- "sandbox:     off"
+  fi
+  if zstyle -T $ctx cache; then
+    zstyle -s $ctx cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
+    cf=${~dir}/${file//\//%}
+    [[ $show == "$cmd --help" ]] || cf+="%%${${(j:%%:)subs}//\//%}"
+    _zhc_stamp $file
+    if [[ -r $cf && $(<$cf) == v2\|$file\|$REPLY\|* ]]; then
+      print -r -- "cache:       $cf (up to date: not run again)"
+    else
+      print -r -- "cache:       none yet"
+    fi
+  fi
+  if zstyle -T $ctx ask; then
+    _zhc_stamp $file
+    _zhc_answer $file $REPLY
+    case $REPLY in
+      (allowed) print "answer:      allowed" ;;
+      (once)    print "answer:      allowed for this shell" ;;
+      (never)   print "answer:      never";  print "result:      nothing (zhc forget $cmd to be asked again)"; return ;;
+      (not-now) print "answer:      not now (this shell)"; print "result:      nothing in this shell"; return ;;
+      (changed) print "answer:      allowed, but the program CHANGED since: you'll be asked again" ;;
+      (none)    print "answer:      none yet: you'll be asked on the first Tab" ;;
+    esac
+  else
+    print "answer:      not asked (ask no)"
+  fi
+  print -r -- "result:      options from \"$show\""
+}
+
+# Completions installed with "zhc install-completion" live here; they are
+# loaded with the plugin (it is sourced after compinit, so they are added
+# with compdef from their "#compdef" line)
+_zhc_completions_dir() {
+  REPLY=${XDG_DATA_HOME:-$HOME/.local/share}/zsh-help-complete/completions
+}
+
+_zhc_load_completions() {
+  local f line
+  _zhc_completions_dir
+  [[ -d $REPLY ]] || return 0
+  (( ${fpath[(Ie)$REPLY]} )) || fpath=( $REPLY $fpath )
+  for f in $REPLY/_*(N); do
+    line=
+    { read -r line } < $f 2>/dev/null
+    [[ $line == '#compdef '* ]] || continue
+    autoload -Uz ${f:t}
+    compdef ${f:t} ${=line#\#compdef }
+  done
+}
+
+# zhc install-completion <command>: runs "command completion zsh" (or
+# "completions zsh"), like the help call: sandboxed unless sandbox is off,
+# with a timeout, never for denylisted commands. Keeps the script only if it
+# is a zsh completion (starts with #compdef).
+_zhc_install_completion() {
+  setopt localoptions extendedglob
+  local cmd=$1 name=${1:t} ctx=":zhc:cmd:${1:t}" file out to t sub dir
+  local -a pre deny
+  _zhc_resolve ${~cmd}; file=$REPLY
+  [[ -n $file ]] || { print -u2 "zhc: $cmd: not found"; return 1 }
+  zstyle -a $ctx denylist deny || deny=( $_zhc_default_denylist )
+  (( ${deny[(Ie)$name]} )) && { print -u2 "zhc: $name is denylisted"; return 1 }
+  if zstyle -T $ctx sandbox; then
+    _zhc_sandbox || { print -u2 "zhc: no working sandbox (install bubblewrap, or zstyle '$ctx' sandbox no)"; return 1 }
+    pre=( $reply )
+  fi
+  zstyle -s $ctx timeout t || t=5
+  if (( $+commands[timeout] )); then to=timeout
+  elif (( $+commands[gtimeout] )); then to=gtimeout
+  fi
+  for sub in 'completion zsh' 'completions zsh'; do
+    out=$(${to:+$to} ${to:+-k} ${to:+1} ${to:+$t} $pre $file ${=sub} </dev/null 2>/dev/null)
+    [[ $out == '#compdef '* ]] && break
+    out=
+  done
+  [[ -n $out ]] || { print -u2 "zhc: $name didn't print a zsh completion (tried \"completion zsh\", \"completions zsh\")"; return 1 }
+  _zhc_completions_dir; dir=$REPLY
+  command mkdir -p -m 700 $dir || return 1
+  print -r -- "$out" >| $dir/_$name || return 1
+  (( ${fpath[(Ie)$dir]} )) || fpath=( $dir $fpath )
+  unfunction _$name 2>/dev/null
+  autoload -Uz _$name
+  compdef _$name ${=${out%%$'\n'*}#\#compdef }
+  print -r -- "installed $dir/_$name (from \"$name $sub\"); remove the file to undo"
+}
+
 # zhc allow|deny|forget <command>...  zhc list  zhc clear-cache
+# zhc explain <command> [subcommand...]  zhc install-completion <command>
 zhc() {
   local action=$1 c dir; shift
   case $action in
@@ -356,11 +562,17 @@ zhc() {
     list)
       _zhc_decisions_file
       [[ -r $REPLY ]] && print -rl -- ${${(f)"$(<$REPLY)"}/$'\t'*$'\t'/  } ;;
+    explain)
+      (( $# )) || { print -u2 "usage: zhc explain <command> [subcommand...]"; return 2 }
+      _zhc_explain "$@" ;;
+    install-completion)
+      (( $# == 1 )) || { print -u2 "usage: zhc install-completion <command>"; return 2 }
+      _zhc_install_completion "$1" ;;
     clear-cache)
       zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
       command rm -rf -- ${~dir} && print "removed ${~dir}" ;;
     *)
-      print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc list  |  zhc clear-cache"
+      print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc explain <command> [subcommand...]  |  zhc install-completion <command>  |  zhc list  |  zhc clear-cache"
       return 2 ;;
   esac
 }
@@ -399,14 +611,69 @@ _zhc_commands() {
 }
 
 # Action for non-option words: right after the command (or subcommand) its
-# subcommands, then files etc. zhc_cmds comes from _zhc_options.
+# subcommands, then what the usage line names (zhc_posact), or files etc.
+# zhc_cmds and zhc_posact come from _zhc_options.
 _zhc_args() {
   local ret=1
   if (( CURRENT == 2 && $#zhc_cmds )); then
     _describe -t commands command zhc_cmds && ret=0
   fi
-  _default && ret=0
+  if [[ -n $zhc_posact ]]; then
+    ${=zhc_posact} && ret=0
+  else
+    _default && ret=0
+  fi
   return ret
+}
+
+# REPLY = completion function for the non-option arguments, from the
+# placeholders in a man page's SYNOPSIS or a help text's "Usage:" line:
+# DIR -> directories, FILE/PATH/SOURCE/DEST -> files, HOST -> hosts,
+# URL -> URLs, USER -> users. Empty (files etc. as usual) when it names none
+# of these, or kinds that don't go together.
+_zhc_posaction() {
+  setopt localoptions extendedglob
+  local l w prev
+  local -a usage kinds
+  local -i in=0
+  REPLY=
+  for l in "${(@f)1}"; do
+    if [[ $l == SYNOPSIS[[:space:]]# ]]; then in=1; continue; fi
+    if (( in )); then
+      [[ $l == [A-Z]* ]] && break                 # the next man section
+      usage+=( "$l" )
+    elif [[ $l == (#i)[[:space:]]#usage:* ]]; then
+      usage+=( "${l#*:}" )
+    fi
+  done
+  for l in $usage; do
+    prev=
+    for w in ${=l}; do
+      w=${${w//[][.|]/}%,}
+      # a placeholder right after "-o" is that option's value
+      if [[ ( $prev != -* || $prev == *=* ) && $w != *=* ]]; then
+        if [[ $w == \<*\> || $w == [A-Z][A-Z0-9_-]# ]]; then
+          w=${${w#\<}%\>}
+          case $w in
+            ((#i)(dir|dirs|directory|directories|folder)) kinds+=( dir ) ;;
+            ((#i)(*file|*files|filename|*path|*paths|source|sources|dest|target|src|dst)) kinds+=( file ) ;;
+            ((#i)(host|hosts|hostname)) kinds+=( host ) ;;
+            ((#i)(url|urls|uri)) kinds+=( url ) ;;
+            ((#i)(user|users|username)) kinds+=( user ) ;;
+          esac
+        fi
+      fi
+      prev=$w
+    done
+  done
+  kinds=( ${(u)kinds} )
+  case ${(j: :)${(o)kinds}} in
+    (dir)                REPLY='_files -/' ;;
+    (file|dir\ file)     REPLY=_files ;;
+    (host)               REPLY=_hosts ;;
+    (url)                REPLY=_urls ;;
+    (user)               REPLY=_users ;;
+  esac
 }
 
 # REPLY = the help text for the command and subcommands $@: its man page if
@@ -416,7 +683,14 @@ _zhc_args() {
 _zhc_text() {
   _zhc_man_mode $ctx; local mm=$REPLY
   [[ $mm == no ]] || { _zhc_man $path_cmd "$@" && return 0 }
-  [[ $mm == only ]] && return 1
+  if [[ $mm == only ]]; then
+    # Say why nothing is suggested, once per Tab and only for option words
+    if (( ! noask && ! zhc_hint )); then
+      zhc_hint=1
+      _message -r "zsh-help-complete: no man page for $cmd${@:+ $*} (to read its --help: zstyle ':zhc:cmd:${cmd:t}' man yes; see zhc explain)"
+    fi
+    return 1
+  fi
   if (( zhc_ok == 0 )); then
     zhc_ok=-1
     if [[ $trust == none ]]; then
@@ -441,7 +715,8 @@ _zhc_options() {
   local cmd=${words[1]} enabled allow_paths subcommands path_cmd w trust=full
   local ctx=":zhc:cmd:${cmd:t}"
   local -a deny ignore subs owords zhc_cmds vargs
-  local -i i ocur ret noask zhc_ok
+  local -i i ocur ret noask zhc_ok zhc_hint
+  local zhc_posact
 
   zstyle -s $ctx enabled enabled || enabled=yes
   zstyle -a $ctx denylist deny || deny=( $_zhc_default_denylist )
@@ -495,9 +770,18 @@ _zhc_options() {
   # The help of the command (or subcommand) being completed: its subcommand
   # names, and the values its options take
   _zhc_text $subs || return 1
+  local text=$REPLY
   if [[ $subcommands == (yes|true|on|1) ]]; then
-    _zhc_commands "$REPLY"; zhc_cmds=( $reply )
+    _zhc_commands "$text"; zhc_cmds=( $reply )
+    # A tool that prints its own zsh completion ("tool completion zsh")
+    if (( ! $#subs && ! noask && ${_zhc_names[(I)completions#]} )) \
+       && [[ -z ${_comps[${cmd:t}]} || ${_comps[${cmd:t}]} == _zhc_default ]] \
+       && zstyle -T $ctx suggest-completion; then
+      _message -r "zsh-help-complete: ${cmd:t} can print its own zsh completion: zhc install-completion ${cmd:t}"
+    fi
   fi
+  _zhc_posaction "$text"; zhc_posact=$REPLY
+  REPLY=$text
   # One entry per option: its line plus the indented lines after it (the
   # description, where the choices may be)
   local -a ents vals
@@ -597,6 +881,7 @@ _zhc_fallback() {
 zstyle ':completion:*:*:*:options' command '-_zhc_run'
 
 compdef _zhc_default -default-
+_zhc_load_completions
 
 # Insert _zhc_fallback right after _complete in the completer list (the
 # default list is "_complete _ignored"). A completer style set after this

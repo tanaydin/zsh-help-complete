@@ -31,3 +31,129 @@ jobs:
 
       - name: Run tests
         run: zsh -f tests/run.zsh
+
+  # Other Linux distributions, in containers. Their zsh, man (man-db or
+  # mandoc), sed, timeout and col differ; bwrap usually can't run inside a
+  # container, so the sandbox tests are skipped there.
+  distro:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: debian
+            image: debian:stable
+            install: apt-get update && apt-get install -y --no-install-recommends zsh man-db python3 bsdextrautils bubblewrap
+          - name: ubuntu-22.04 (zsh 5.8)
+            image: ubuntu:22.04
+            # the minimized image diverts man to a stub; restore the real one
+            install: |
+              apt-get update && apt-get install -y --no-install-recommends zsh man-db python3 bsdextrautils bubblewrap
+              if [ -e /usr/bin/man.REAL ]; then rm -f /usr/bin/man; dpkg-divert --quiet --remove --rename /usr/bin/man; fi
+          - name: fedora
+            image: fedora:latest
+            install: dnf install -y zsh man-db python3 util-linux findutils diffutils bubblewrap
+          - name: arch
+            image: archlinux:latest
+            install: pacman -Syu --noconfirm zsh man-db python util-linux bubblewrap
+          - name: opensuse
+            image: opensuse/tumbleweed
+            install: zypper -n install zsh man python3 util-linux findutils gzip bubblewrap
+          - name: alpine (busybox, mandoc)
+            image: alpine:latest
+            install: apk add zsh mandoc python3 util-linux bubblewrap
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - name: Install packages
+        run: ${{ matrix.install }}
+
+      - uses: actions/checkout@v4
+
+      - name: Versions
+        run: |
+          zsh --version
+          command -v man timeout col bwrap || true
+
+      - name: Run tests
+        run: zsh -f tests/run.zsh
+
+  # BSDs, in VMs. BSD sed, man (mandoc on FreeBSD/OpenBSD), no bwrap;
+  # zsh and python come from packages under /usr/local or /usr/pkg.
+  # ("uses" can't take an expression, hence one step per system.)
+  bsd:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [freebsd, openbsd, netbsd, dragonflybsd]
+    name: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TESTS: |
+        PATH=$PATH:/usr/local/bin:/usr/pkg/bin
+        zsh --version
+        zsh -f tests/run.zsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: FreeBSD
+        if: matrix.os == 'freebsd'
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg install -y zsh python3
+          run: ${{ env.TESTS }}
+
+      - name: OpenBSD
+        if: matrix.os == 'openbsd'
+        uses: vmactions/openbsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg_add zsh python%3 coreutils
+          run: ${{ env.TESTS }}
+
+      - name: NetBSD
+        if: matrix.os == 'netbsd'
+        uses: vmactions/netbsd-vm@v1
+        with:
+          usesh: true
+          prepare: |
+            pkgin -y install zsh python312 coreutils
+            ln -sf /usr/pkg/bin/python3.12 /usr/pkg/bin/python3
+          run: ${{ env.TESTS }}
+
+      - name: DragonFly BSD
+        if: matrix.os == 'dragonflybsd'
+        uses: vmactions/dragonflybsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg install -y zsh python3
+          run: ${{ env.TESTS }}
+
+  # Windows: zsh under MSYS2 (Cygwin based). Experimental: zpty, man and
+  # process handling there differ the most, so a failure doesn't fail CI yet.
+  windows:
+    name: windows (msys2)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          update: true
+          install: zsh man-db groff python util-linux coreutils
+
+      - name: Versions
+        run: |
+          zsh --version
+          command -v man timeout col || true
+
+      - name: Run tests
+        run: zsh -f tests/run.zsh

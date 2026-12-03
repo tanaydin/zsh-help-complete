@@ -7,6 +7,13 @@ zmodload zsh/zpty
 root=${0:A:h:h}
 tmp=$(mktemp -d); trap 'rm -rf $tmp; zpty -d z 2>/dev/null' EXIT
 mkdir -p $tmp/bin $tmp/files; touch $tmp/files/file_one.txt
+# PATH in the test shells: the fake commands, the system, and wherever zsh,
+# python3, timeout, man etc. live (/usr/local/bin on FreeBSD and OpenBSD,
+# /usr/pkg/bin on NetBSD, Homebrew on macOS)
+tpath=$tmp/bin:/usr/bin:/bin
+for c in zsh python3 timeout gtimeout man col bwrap; do
+  (( $+commands[$c] )) && [[ :$tpath: != *:${commands[$c]:h}:* ]] && tpath+=:${commands[$c]:h}
+done
 cat > $tmp/bin/fakebroken <<'X'
 #!/bin/sh
 cat <<H
@@ -118,6 +125,8 @@ cat > $tmp/man/man1/fakeman.1 <<'X'
 .TH FAKEMAN 1
 .SH NAME
 fakeman \- test program
+.SH SYNOPSIS
+\fBfakeman\fR [\fIOPTION\fR]... \fIDIR\fR
 .SH OPTIONS
 .TP
 \fB\-\-from\-man\fR
@@ -145,6 +154,23 @@ cat > $tmp/bin/fakebox <<X
 touch $tmp/WROTE 2>/dev/null; echo "  --boxed     boxed option"
 X
 # Scripts given by path, for the script check
+# Prints its own zsh completion, has "fakegen help build", and its usage
+# line names a DIR
+cat > $tmp/bin/fakegen <<'X'
+#!/usr/bin/env python3
+import sys
+a = sys.argv[1:]
+if a[:2] == ["completion", "zsh"]:
+    print('#compdef fakegen\n_fakegen() { _arguments "--from-own[own completion]" }\n'
+          'if [ "$funcstack[1]" = "_fakegen" ]; then _fakegen "$@"; else compdef _fakegen fakegen; fi')
+elif a == ["help", "build"]:
+    print("  --via-help-sub   from fakegen help build")
+elif a[:1] == ["build"]:
+    print("  --via-sub-help   from fakegen build --help")
+else:
+    print("Usage: fakegen [OPTIONS] DIR\nCommands:\n  build        build it\n"
+          "  completion   print a shell completion\n  --gen-opt    an option")
+X
 cat > $tmp/files/plain.sh <<X
 #!/bin/sh
 touch $tmp/RAN_PLAIN; echo "  --plain   plain option"
@@ -177,7 +203,7 @@ pass=0 fail=0
 # $5: optional first step, typed and completed (output kept) before $2
 # -> puts the output in $out
 complete_line() {
-  zpty z "env -i HOME=$tmp PATH=$tmp/bin:/usr/bin:/bin TERM=${zterm:-dumb} zsh -f -i"
+  zpty z "env -i HOME=$tmp PATH=$tpath TERM=${zterm:-dumb} zsh -f -i"
   zpty -w z "PS1='> '; cd $tmp/files; autoload -U compinit; compinit -u -d $tmp/zcd"
   (( $1 )) && zpty -w z "source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' denylist fakedanger; zstyle ':zhc:*' ask no; zstyle ':zhc:*' man yes; zstyle ':zhc:*' sandbox no"
   (( $1 )) || zpty -w z "compdef _gnu_generic fakebroken"
@@ -334,11 +360,18 @@ if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
   complete_line 1 'fakeman ' 6 "$man"
   [[ ! -e $tmp/RAN_MAN && ${out[(I)*sub*the subcommand*]} -gt 0 ]]
   check "man: subcommand names from the COMMANDS section, without asking" $(( ! $? ))
+  complete_line 1 'fakeman --from-man a' 6 "$man"
+  check "man: SYNOPSIS names a DIR: arguments complete directories only" $(( ${out[(I)*adir*]} && ! ${out[(I)*adfile*]} ))
   complete_line 1 'fakeman --level 1 --fr' 6 "$man"
   check "man: an option's value in the man page (--level LEVEL) is skipped" $(( ${out[(I)*fakeman --level 1 --from-man*]} ))
   complete_line 1 'fakeman sub --' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
   [[ ! -e $tmp/RAN_MAN && ${out[(I)*fakeman sub --sub-opt*]} -gt 0 ]]
   check "default (man only): man pages work (also for subcommands)" $(( ! $? ))
+  [[ $(head -1 $tmp/.cache/zsh-help-complete/man%fakeman-sub 2>/dev/null) == m1\|*fakeman-sub.1\|* ]]
+  check "man: the parsed page is kept in a file, keyed by the man page file" $(( ! $? ))
+  print -r -- "  --from-cache   only in the cache file" >> $tmp/.cache/zsh-help-complete/man%fakeman-sub
+  complete_line 1 'fakeman sub --from' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
+  check "man: a new shell uses the file instead of rendering the page" $(( ${out[(I)*fakeman sub --from-cache*]} ))
   zterm=
   complete_line 1 'fakeman --from' 6 "export MANPATH=$tmp/man; zstyle ':zhc:*' man no"
   [[ -e $tmp/RAN_MAN && ${out[(I)*fakeman --from-help*]} -gt 0 ]]
@@ -406,6 +439,30 @@ check "cache no: command is run again" $(( $(runs) > first && ${out[(I)*fakecoun
 n=$(runs)
 complete_line 1 'fakecount --cou' 6 "zstyle ':zhc:*' cache no; zstyle -d ':zhc:*' man"
 check "default (man only): a command without a man page is never run" $(( $(runs) == n && ! ${out[(I)*fakecount --counted*]} ))
+check "default (man only): the list says there is no man page and how to read --help" $(( ${out[(I)*no man page for fakecount*man yes*]} ))
+
+# zhc explain: says where options come from, runs nothing
+explain() {
+  env -i HOME=$tmp PATH=$tpath MANPATH=$tmp/man zsh -fc "
+    autoload -U compinit; compinit -u -d $tmp/zcd-explain
+    source $root/zsh-help-complete.plugin.zsh
+    zstyle ':zhc:*' denylist fakedanger; $1
+    zhc explain $2" 2>&1
+}
+n=$(runs)
+out=( "${(@f)$(explain '' fakecount)}" )
+check "explain: no man page, man only: nothing, and how to read --help" $(( ${out[(I)result:*man only*]} && ${out[(I)*man yes*]} ))
+out=( "${(@f)$(explain "zstyle ':zhc:*' man yes; zstyle ':zhc:*' sandbox no" fakecount)}" )
+check "explain: man yes: --help would run, asking first" $(( ${out[(I)answer:*asked*]} && ${out[(I)result:*fakecount --help*]} ))
+check "explain: runs nothing" $(( $(runs) == n ))
+out=( "${(@f)$(explain '' fakedanger)}" )
+check "explain: denylist" $(( ${out[(I)result:*denylist*]} ))
+out=( "${(@f)$(explain "zstyle ':zhc:*' man yes" ./plain.sh)}" )
+check "explain: script check" $(( ${out[(I)result:*script check*]} ))
+if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
+  out=( "${(@f)$(explain '' 'fakeman sub')}" )
+  check "explain: a subcommand's man page" $(( ${out[(I)man page:*fakeman-sub*--sub-opt*]} && ${out[(I)result:*man page*]} ))
+fi
 
 complete_line 1 'fakebroken file_'
 check "non-option word falls back to file completion" $(( ${out[(I)*file_one.txt*]} ))
@@ -413,6 +470,20 @@ check "non-option word falls back to file completion" $(( ${out[(I)*file_one.txt
 complete_line 1 'fakehang --' 5
 check "hanging --help times out, shell does not freeze" $(( ! ${out[(I)*--never*]} ))
 check "timed-out result is not kept in a file" $(( ! $(cachefiles fakehang) ))
+
+# A tool's own completion, "tool help sub", usage placeholders
+complete_line 1 'fakegen --'
+check "a tool that prints its own completion is pointed out" $(( ${out[(I)*zhc install-completion fakegen*]} ))
+complete_line 1 'fakegen build --via' 6 "zstyle ':zhc:cmd:fakegen' subcommand-help help"
+check "subcommand-help help: 'fakegen help build' is read" $(( ${out[(I)*--via-help-sub*]} && ! ${out[(I)*--via-sub-help*]} ))
+complete_line 1 'fakegen --gen-opt a'
+check "usage names a DIR: arguments complete directories only" $(( ${out[(I)*adir*]} && ! ${out[(I)*adfile*]} ))
+env -i HOME=$tmp PATH=$tpath zsh -fc "autoload -U compinit; compinit -u -d $tmp/zcd-inst
+  source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' sandbox no; zhc install-completion fakegen" >/dev/null 2>&1
+[[ $(head -1 $tmp/.local/share/zsh-help-complete/completions/_fakegen 2>/dev/null) == '#compdef fakegen' ]]
+check "install-completion: the tool's script is kept" $(( ! $? ))
+complete_line 1 'fakegen --from'
+check "install-completion: a new shell uses it" $(( ${out[(I)*fakegen --from-own*]} ))
 
 complete_line 1 'fakedanger --'
 [[ -e $tmp/RAN ]]; check "denylisted command is not run with --help" $?

@@ -140,7 +140,26 @@ zhc deny  sometool            # never run it
 zhc forget mytool             # ask again next time
 zhc list                      # show the answers
 zhc clear-cache               # remove the cached help output
+zhc install-completion mytool # install mytool's own zsh completion (see below)
 ```
+
+### Why no options? `zhc explain`
+
+`zhc explain <command> [subcommand...]` shows where a command's options come
+from and, if nothing is suggested, why. It runs nothing:
+
+```
+$ zhc explain mytool deploy
+command:     mytool deploy
+file:        /usr/local/bin/mytool
+man page:    none for mytool-deploy
+result:      nothing; man only (the default) never runs a program.
+             To read its --help: zstyle ':zhc:cmd:mytool' man yes
+```
+
+With `man yes` it also shows the script check, the sandbox, the cache file
+and your answer. When the default `man only` finds no man page, the
+completion list says so too.
 
 Answers are kept in `~/.config/zsh-help-complete/decisions`
 (`$XDG_CONFIG_HOME` is respected).
@@ -188,6 +207,13 @@ used. Each subcommand has its own cache. Words after an option
 (`tool --verbose build --`) are not checked for subcommands. Shell scripts'
 subcommands are never run (see [Safety](#safety)).
 
+Some tools print a subcommand's help with `tool help sub` rather than
+`tool sub --help` (`go help build`). Tell the plugin per command:
+
+```zsh
+zstyle ':zhc:cmd:go' subcommand-help help
+```
+
 ## Subcommand names
 
 `tool <Tab>` lists the subcommands from the help output, with their
@@ -210,6 +236,15 @@ Options that take a value are recognized in the forms `--tag TAG`,
 - other values (`TAG`) complete nothing, so you don't get a misleading file
   list.
 
+## Arguments
+
+Words that aren't options complete what the command's man page SYNOPSIS or
+its `Usage:` line names: `DIR` or `<directory>` directories, `FILE`, `PATH`,
+`SOURCE` or `DEST` files, `HOST` hosts, `URL` URLs, `USER` users.
+`rmdir [OPTION]... DIRECTORY...` completes only directories. Placeholders
+that belong to an option (`-o FILE`) are skipped. When the line names none of
+these, or kinds that don't go together, files etc. are completed as usual.
+
 ## Own completions
 
 Commands with their own `_foo` completion (git, docker, ...) keep it. Only
@@ -225,6 +260,24 @@ If you set that style after loading the plugin, add `_zhc_fallback` after
 ```zsh
 zstyle ':completion:*' completer _expand _complete _zhc_fallback _ignored
 ```
+
+### Tools that print their own completion
+
+Many newer CLIs (Go/cobra, Rust/clap, ...) have a `completion` subcommand
+that prints a real zsh completion, which is better than anything read from
+help text. When a tool's help lists `completion` or `completions`, the
+completion list points it out, and one command installs it:
+
+```sh
+zhc install-completion mytool
+```
+
+This runs `mytool completion zsh` (or `completions zsh`) like a help call:
+in the sandbox unless `sandbox no`, with the timeout, never for denylisted
+commands. The output is kept only if it is a zsh completion (`#compdef`), in
+`~/.local/share/zsh-help-complete/completions/_mytool` (`$XDG_DATA_HOME` is
+respected), and loaded with the plugin from then on. Delete the file to
+undo. `zstyle ':zhc:*' suggest-completion no` stops pointing it out.
 
 ## Installation
 
@@ -269,9 +322,11 @@ zstyle ':zhc:*' denylist rm dd mkfs shutdown    # replaces the default list
 zstyle ':zhc:*' denylist rm 'mytool deploy'     # entries may name a subcommand
 zstyle ':zhc:*' allow-paths no                  # never run executables given by path
 zstyle ':zhc:*' subcommands no                  # no subcommand names; "tool sub --" uses "tool --help"
+zstyle ':zhc:cmd:go' subcommand-help help       # subcommand help is "go help build", not "go build --help"
+zstyle ':zhc:*' suggest-completion no           # don't point out "tool completion zsh"
 zstyle ':zhc:*' fallback no                     # leave commands with their own completion alone
 zstyle ':zhc:*' ignore '--foo*'                 # option patterns to drop (default none)
-zstyle ':zhc:*' cache no                        # don't keep help output in files
+zstyle ':zhc:*' cache no                        # don't keep help output and man pages in files
 zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete  # where it is kept (default)
 zstyle ':zhc:*' enabled no                      # disable
 ```
@@ -279,7 +334,8 @@ zstyle ':zhc:*' enabled no                      # disable
 With several help flags, each is tried in turn and the output with the most
 option lines wins. If one times out, the remaining flags are skipped.
 
-Apart from `man`, `subcommands`, `fallback`, `ignore` and `enabled`, these
+Apart from `man`, `subcommands`, `fallback`, `ignore`, `suggest-completion`
+and `enabled`, these
 settings matter only when commands are run (`man yes` or `man no`).
 
 The help output is kept in files under `~/.cache/zsh-help-complete`
@@ -288,6 +344,10 @@ per shell. A file is used only while the executable is unchanged (same
 mtime, size and inode; symlinks are followed) and the `help-options` and
 `timeout` settings are the same, so an updated tool is re-read on the next
 Tab, without restarting the shell. A help call that timed out is not kept.
+
+Options read from man pages are kept there too (`man%<page>`), keyed by the
+man page file and its mtime, size and inode, so a new shell doesn't render the
+page again; an updated man page is re-read.
 
 ## Demo
 
@@ -316,6 +376,11 @@ unlisted words, denylisted subcommands), the styles, stepping in when a
 command's own completion finds nothing (and staying out when it works),
 re-reading an updated tool in the same shell, the file cache, a hanging
 `--help`, the denylist, and the fallback to file completion.
+
+CI runs them on Ubuntu and macOS; in containers on Debian, Ubuntu 22.04
+(zsh 5.8), Fedora, Arch, openSUSE Tumbleweed and Alpine (busybox, mandoc); in
+VMs on FreeBSD, OpenBSD, NetBSD and DragonFly BSD; and, experimentally, on
+Windows under MSYS2.
 
 ## License
 
