@@ -87,14 +87,23 @@ _zhc_run() {
 autoload -Uz is-at-least
 is-at-least 5.9 && typeset -gi _zhc_old_arguments=0 || typeset -gi _zhc_old_arguments=1
 
+# _zhc_tid names the text last set in REPLY by _zhc_man, _zhc_fish or
+# _zhc_help, briefly: the same name always stands for the same text, so
+# what is read from a text can be kept under it (a long man page takes
+# milliseconds just to copy or compare). Empty: the text has no name.
+typeset -g _zhc_tid
+
 # Same as _zhc_run, but sets REPLY instead of printing (no subshell needed).
 # Returns 1 when the program was not run (sandbox on but unavailable).
+# _zhc_memo_gen counts the texts put in _zhc_memo_text (it names them).
 typeset -g _zhc_memo_key _zhc_memo_text
+typeset -gi _zhc_memo_gen
 _zhc_help() {
   setopt localoptions extendedglob
   local t h out best st to key cf dir sb subhelp ctx=":zhc:cmd:${1:t}"
   local -i n max=-1 timedout=0
   local -a helps lines cached pre run
+  _zhc_tid=
   zstyle -s $ctx timeout t || t=5
   zstyle -a $ctx help-options helps || helps=( $_zhc_default_help_options )
   zstyle -s $ctx sandbox sb || sb=yes
@@ -114,7 +123,7 @@ _zhc_help() {
   fi
   key="v2|$h|$REPLY|$helps|$t|$sb|$subhelp|${argv[2,-1]}"
   # The same help is wanted twice per Tab (by _zhc_options and _arguments)
-  [[ $key == $_zhc_memo_key ]] && { REPLY=$_zhc_memo_text; return 0 }
+  [[ $key == $_zhc_memo_key ]] && { REPLY=$_zhc_memo_text _zhc_tid=help\|$_zhc_memo_gen; return 0 }
 
   if [[ -n $h ]] && zstyle -T $ctx cache; then
     zstyle -s $ctx cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
@@ -125,7 +134,7 @@ _zhc_help() {
       cached=( "${(@f)$(<$cf)}" )
       if [[ $cached[1] == $key ]]; then
         REPLY=${(F)cached[2,-1]}
-        _zhc_memo_key=$key _zhc_memo_text=$REPLY
+        _zhc_memo_key=$key _zhc_memo_text=$REPLY _zhc_tid=help\|$(( ++_zhc_memo_gen ))
         return 0
       fi
     fi
@@ -152,7 +161,7 @@ _zhc_help() {
   done
   REPLY=$best
   (( timedout )) && return 0
-  _zhc_memo_key=$key _zhc_memo_text=$REPLY
+  _zhc_memo_key=$key _zhc_memo_text=$REPLY _zhc_tid=help\|$(( ++_zhc_memo_gen ))
   # A timeout may be transient (cold start), so that result is not kept
   if [[ -n $cf ]] && _zhc_mkdir $dir; then
     { print -r -- $key; print -r -- "$best" } >| $cf.$$ 2>/dev/null \
@@ -265,7 +274,8 @@ _zhc_man() {
     fi
     _zhc_man_cache[$page]=$text
   fi
-  REPLY=${_zhc_man_cache[$page]}
+  # (a page is read once per shell: its text stays the same)
+  REPLY=${_zhc_man_cache[$page]} _zhc_tid=man\|$page
   [[ -n $REPLY ]]
 }
 
@@ -307,6 +317,7 @@ _zhc_fish() {
   file=$REPLY
   _zhc_stamp $file
   key="$file|$REPLY|${argv[2,-1]}"
+  _zhc_tid=fish\|$key
   if (( ${+_zhc_fish_cache[$key]} )); then
     REPLY=${_zhc_fish_cache[$key]}
     [[ -n $REPLY ]]; return
@@ -415,6 +426,7 @@ _zhc_fish() {
 typeset -g _zhc_static_src
 _zhc_static() {
   local ctx=":zhc:cmd:${1:t}"
+  _zhc_tid=
   _zhc_man_mode $ctx
   if [[ $REPLY != no ]] && _zhc_man "$@"; then
     _zhc_static_src="man page ${1:t}${argv[2]:+-${(j:-:)argv[2,-1]}}"
@@ -783,6 +795,7 @@ _zhc_gen_specs() {
   done
   [[ -n $cur ]] && ents+=( "$cur" )
   local -A seen zhc_prose_memo
+  local -a zhc_ps_lines zhc_ps_sents   # (see _zhc_prose_search)
   for l in $ents; do
     optpart=${${l##[[:space:]]#}%%[[:space:]][[:space:]]*}
     d=${${l##[[:space:]]#}#$optpart}
@@ -826,7 +839,7 @@ _zhc_gen_specs() {
       elif [[ $l =~ '\(choices: ([^)]*)\)' ]]; then
         vals=( ${(Q)${(z)${${match[1]%%default:*}//,/ }}} )
       else
-        _zhc_prose_values "$l" "${${arg#<}%>}" "$text"; vals=( $reply )
+        _zhc_prose_values "$l" "${${arg#<}%>}" text; vals=( $reply )
       fi
       if (( $#vals )); then act="(${(j: :)${(@q)vals}})"
       else _zhc_kind "$arg" loose; act=${REPLY:- }
@@ -1201,7 +1214,29 @@ typeset -ga _zhc_names
 # Ukrainian, Japanese, Chinese, Korean)
 typeset -g _zhc_h_synopsis='(SYNOPSIS|ÜBERSICHT|SINOPSIS|SINOPSE|SINOSSI|SAMENVATTING|SKŁADNIA|SÖZDİZİMİ|SÖZDİZİM|ÖZET|KULLANIM|ОБЗОР|СИНТАКСИС|СИНОПСИС|ВИКОРИСТАННЯ|書式|概要|用法|사용법|개요)'
 typeset -g _zhc_h_commands='(COMMANDS|BEFEHLE|KOMMANDOS|COMMANDES|ÓRDENES|ORDENES|COMANDOS|COMANDI|OPDRACHTEN|POLECENIA|KOMUTLAR|КОМАНДЫ|КОМАНДИ|コマンド|命令|명령)'
+#
+# Each Tab asks again about the same text (once per subcommand level): with
+# the text's name ($2, from _zhc_tid) the result is kept for the session.
+typeset -gA _zhc_cm_reply _zhc_cm_names
 _zhc_commands() {
+  if [[ -n $2 ]] && (( ${+_zhc_cm_reply[$2]} )); then
+    reply=( ${(ps:\0:)_zhc_cm_reply[$2]} ) _zhc_names=( ${(ps:\0:)_zhc_cm_names[$2]} )
+    return
+  fi
+  _zhc_commands_parse "$1"
+  [[ -n $2 ]] || return 0
+  _zhc_memo_full _zhc_cm_reply _zhc_cm_names
+  _zhc_cm_reply[$2]=${(pj:\0:)reply} _zhc_cm_names[$2]=${(pj:\0:)_zhc_names}
+}
+
+# Empties the memo tables named $@ when the first holds many texts
+_zhc_memo_full() {
+  (( ${(P)#1} < 64 )) && return
+  local t
+  for t; do set -A $t; done
+}
+
+_zhc_commands_parse() {
   setopt localoptions extendedglob
   local line ind
   local -i in=0 dcol=0
@@ -1271,9 +1306,11 @@ _zhc_quoted() {
 
 # reply = the values an option takes, from its description ($1, e.g.
 # "one of: json, yaml" or "possible values are 'a', 'b'") or from a sentence
-# anywhere in the help text $3 about its value name $2 ("WHEN is 'always',
+# anywhere in the help text about its value name $2 ("WHEN is 'always',
 # 'never', or 'auto'"; "The WHEN argument defaults to 'always' and can also
-# be 'auto' or 'never'"). At least two are needed.
+# be 'auto' or 'never'"). At least two are needed. $3 is the name of the
+# variable that holds the help text (copying a long text takes a moment, and
+# it is needed only once per value name).
 _zhc_prose_values() {
   setopt localoptions extendedglob
   local seg s w
@@ -1314,25 +1351,35 @@ _zhc_prose_values() {
     (( $#reply ))
     return
   fi
-  _zhc_prose_search "$2" "$3"
+  _zhc_prose_search "$2" "${(P)3}"
   (( ${+zhc_prose_memo} )) && zhc_prose_memo[$2]="$reply"
   (( $#reply ))
 }
 
 # reply = values for the value name $1 from sentences in the text $2
+# The text split into lines and sentences is kept for the next name in the
+# caller's arrays zhc_ps_lines and zhc_ps_sents, if it has them (empty at
+# first; one text per caller): an option list asks about many names of one
+# text, and each split of a long man page takes milliseconds.
 _zhc_prose_search() {
   setopt localoptions extendedglob
   local s seg
-  local -a lines
-  local -i i
+  local -i i n
   reply=()
   [[ $2 == *[^A-Za-z0-9_]$1[^A-Za-z0-9_]* ]] || return 1
+  (( ${+zhc_ps_lines} )) || local -a zhc_ps_lines zhc_ps_sents
+  if (( ! $#zhc_ps_lines )); then
+    zhc_ps_lines=( "${(@f)2}" )
+    zhc_ps_sents=( "${(@s:.:)${2//;/.}}" )
+  fi
   # "FORMAT is one of the following:" and a table of values below it
-  lines=( "${(@f)2}" )
-  for (( i = 1; i <= $#lines; i++ )); do
-    [[ $lines[i] == [[:space:]]#$1' '(is|can be|must be)' one of'*: ]] || continue
-    for (( i++; i <= $#lines; i++ )); do
-      [[ $lines[i] == (#b)[[:space:]]##([a-z0-9][a-z0-9_.+-]#)([[:space:]][[:space:]]*|) ]] || break
+  # (the next such line found by a subscript, not a loop over all lines; the
+  # pattern is in a variable: quotes in a subscript would be part of it)
+  local hp="[[:space:]]#${(b)1} (is|can be|must be) one of*:"
+  n=$#zhc_ps_lines
+  for (( i = ${zhc_ps_lines[(ib:1:)$~hp]}; i <= n; i = ${zhc_ps_lines[(ib:i+1:)$~hp]} )); do
+    for (( i++; i <= n; i++ )); do
+      [[ $zhc_ps_lines[i] == (#b)[[:space:]]##([a-z0-9][a-z0-9_.+-]#)([[:space:]][[:space:]]*|) ]] || break
       reply+=( $match[1] )
     done
     (( $#reply >= 2 )) && return 0
@@ -1340,9 +1387,10 @@ _zhc_prose_search() {
   done
   # "WHEN is 'always', 'never', or 'auto'" anywhere in the text
   # (sentence by sentence with zsh patterns: a regex with "[^.;]{0,200}"
-  # takes seconds on a long text with glibc)
-  for s in "${(@s:.:)${2//;/.}}"; do
-    [[ $s == *$1* && " $s" == (#b)(*[^A-Za-z0-9_])$1([^A-Za-z0-9_]*|) ]] || continue
+  # takes seconds on a long text with glibc; only the sentences that
+  # contain the name are looked at)
+  for s in "${(@M)zhc_ps_sents:#*$1*}"; do
+    [[ " $s" == (#b)(*[^A-Za-z0-9_])$1([^A-Za-z0-9_]*|) ]] || continue
     seg=${match[2][1,200]}
     _zhc_quoted "$seg"; (( $#reply >= 2 )) && return 0
   done
@@ -1383,7 +1431,19 @@ _zhc_kind() {
 # reply = one function per argument position, when there is a single usage
 # line whose arguments are of different kinds ("tool FILE DIR"); the last
 # one is for all further arguments if it is followed by "...".
+typeset -gA _zhc_pa_REPLY _zhc_pa_reply
+# ($2: the text's name, to keep the result, as in _zhc_commands)
 _zhc_posaction() {
+  if [[ -n $2 ]] && (( ${+_zhc_pa_REPLY[$2]} )); then
+    REPLY=${_zhc_pa_REPLY[$2]} reply=( ${(ps:\0:)_zhc_pa_reply[$2]} )
+    return
+  fi
+  _zhc_posaction_parse "$1"
+  [[ -n $2 ]] || return 0
+  _zhc_memo_full _zhc_pa_REPLY _zhc_pa_reply
+  _zhc_pa_REPLY[$2]=$REPLY _zhc_pa_reply[$2]=${(pj:\0:)reply}
+}
+_zhc_posaction_parse() {
   setopt localoptions extendedglob
   local l w prev
   local -a usage kinds seq reps
@@ -1475,6 +1535,94 @@ _zhc_text() {
   _zhc_help $path_cmd "$@" --help
 }
 
+# sargs and vargs (arrays of the caller, _zhc_options) = _arguments specs
+# for the options in the help text $1 that take a value, and for options
+# that may be repeated
+typeset -gA _zhc_vs_sargs _zhc_vs_vargs
+_zhc_value_specs() {
+  setopt localoptions extendedglob
+  local text=$1 l o v cur optpart arg sh d act rep n an
+  local -a ents vals names
+  local -A zhc_prose_memo
+  local -a zhc_ps_lines zhc_ps_sents   # (see _zhc_prose_search)
+  # One entry per option: its line plus the indented lines after it (the
+  # description, where the choices may be)
+  for l in "${(@f)text}"; do
+    if [[ $l == [[:space:]]#-* ]]; then
+      [[ -n $cur ]] && ents+=( "$cur" ); cur=$l
+    elif [[ -n $cur && $l == [[:space:]]##[^[:space:]]* ]]; then
+      cur+="  ${l##[[:space:]]#}"
+    else
+      [[ -n $cur ]] && ents+=( "$cur" ); cur=
+    fi
+  done
+  [[ -n $cur ]] && ents+=( "$cur" )
+  # For each option that takes a value: its values, from the help format
+  # (argparse {a,b}, clap, commander) or the description ("WHEN is
+  # 'always', 'never', or 'auto'"). Long options get a pattern after "--"
+  # (vargs); short ones ("-e ENV") a spec of their own (sargs), as
+  # _arguments' "--" reads only whether long options take values.
+  for l in $ents; do
+    optpart=${${l##[[:space:]]#}%%[[:space:]][[:space:]]*}
+    o= arg= sh= vals=() rep=
+    d=${${l##[[:space:]]#}#$optpart}
+    d=${${d##[[:space:]]#}//\\/}
+    d=${${${d//\[/(}//\]/)}//:/-}
+    # Options that may be given more than once stay offered after use
+    if [[ $d == (#i)*((can|may) be (repeated|given more than once|used more than once|specified more than once|used multiple times|given multiple times|specified multiple times)|repeatable)* \
+          && $optpart != *\[no-\]* ]]; then
+      rep='*'
+      names=( ${${${(M)${(s: :)${optpart//,/ }}:#-*}%%\[*}%%=*} )
+      names=( ${(M)names:#(-[[:alnum:]]|--[[:alnum:]][[:alnum:]_-]#)} )
+    fi
+    if [[ $optpart =~ '(--[[:alnum:]][[:alnum:]_-]*)\[?=(\{[^}]*\}|<[^>]+>|[^][:space:],]+)' ]]; then
+      o=$match[1] arg=$match[2]
+    fi
+    if [[ $optpart =~ '(^|[[:space:],])-([[:alnum:]]) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*)([[:space:],]|$)' ]]; then
+      sh=$match[2]; [[ -n $arg ]] || arg=$match[3]
+    elif [[ -n $o && $optpart != *--*\[=* \
+          && $optpart =~ '(^|[[:space:],])-([[:alnum:]]),[[:space:]]*--' ]]; then
+      # "-b, --bind ADDRESS": the short option takes the same value (GNU,
+      # new argparse, cobra, clap), unless it is optional ("--color[=WHEN]")
+      sh=$match[2]
+    fi
+    if [[ -z $o && -z $sh ]]; then
+      [[ -n $rep ]] && for n in $names; do sargs+=( "*${n}[$d]" ); done
+      continue
+    fi
+    if [[ $arg =~ '^\{([^}]*)\}$' ]]; then                   # argparse {a,b}
+      vals=( ${(s:|:)${${match[1]//,/|}//[[:space:]]/}} )
+    elif [[ $l =~ '\[possible values: ([^]]*)\]' ]]; then    # clap
+      vals=( ${(s:,:)${match[1]//[[:space:]]/}} )
+    elif [[ $l =~ '\(choices: ([^)]*)\)' ]]; then            # commander
+      v=${match[1]%%default:*}
+      vals=( ${(Q)${(z)${v//,/ }}} )
+    else
+      _zhc_prose_values "$l" "${${arg#<}%>}" text; vals=( $reply )
+    fi
+    if (( $#vals )); then
+      act="(${(j: :)${(@q)vals}})"
+    else
+      # DIR, FILE, HOST, USER, URL, PORT ...
+      _zhc_kind "$arg" loose; act=${REPLY:- }
+    fi
+    [[ -n $o && $act != ' ' ]] && vargs+=( "$o(|\\[)=*:${o#--}:$act" )
+    [[ $arg == \{* || -z $arg ]] && arg=value
+    an=${(L)${${arg#<}%>}}
+    if [[ -n $rep ]]; then
+      for n in $names; do
+        if [[ $n == --* && $optpart == *$n\[=* ]]; then sargs+=( "*$n=-[$d]::$an:$act" )
+        elif [[ $n == --* && $n == $o ]]; then sargs+=( "*$n=[$d]:$an:$act" )
+        elif [[ $n == -$sh ]]; then sargs+=( "*${n}[$d]:$an:$act" )
+        else sargs+=( "*${n}[$d]" )
+        fi
+      done
+      continue
+    fi
+    [[ -n $sh ]] && sargs+=( "-${sh}[$d]:$an:$act" )
+  done
+}
+
 # Completes the options of words[1] from its help output. Returns non-zero
 # when the plugin does not apply (disabled, denylisted, not an option word...)
 # or nothing was suggested.
@@ -1519,7 +1667,7 @@ _zhc_options() {
       w=${(Q)words[i]}
       [[ $w == [[:alnum:]][[:alnum:]_.:-]# ]] || break
       _zhc_text $subs || return 1
-      _zhc_commands "$REPLY"
+      _zhc_commands "$REPLY" "$_zhc_tid"
       (( ${_zhc_names[(Ie)$w]} )) || break
       # Without full trust, or with "man only", it needs its own man page
       _zhc_man_mode $ctx
@@ -1538,9 +1686,9 @@ _zhc_options() {
   # The help of the command (or subcommand) being completed: its subcommand
   # names, and the values its options take
   _zhc_text $subs || return 1
-  local text=$REPLY
+  local text=$REPLY tid=$_zhc_tid
   if [[ $subcommands == (yes|true|on|1) ]]; then
-    _zhc_commands "$text"; zhc_cmds=( $reply )
+    _zhc_commands "$text" "$tid"; zhc_cmds=( $reply )
     # A tool that prints its own zsh completion ("tool completion zsh")
     if (( ! $#subs && ! noask && ${_zhc_names[(I)completions#]} )) \
        && [[ -z ${_comps[${cmd:t}]} || ${_comps[${cmd:t}]} == _zhc_default ]] \
@@ -1548,7 +1696,7 @@ _zhc_options() {
       _message -r "zsh-help-complete: ${cmd:t} can print its own zsh completion: zhc install-completion ${cmd:t}"
     fi
   fi
-  _zhc_posaction "$text"; zhc_posact=$REPLY
+  _zhc_posaction "$text" "$tid"; zhc_posact=$REPLY
   # Arguments of different kinds by position ("tool FILE DIR"), unless the
   # first word may be a subcommand name
   local -a posargs
@@ -1558,88 +1706,18 @@ _zhc_options() {
   else
     posargs=( '*:arg:_zhc_args' )
   fi
-  REPLY=$text
-  # One entry per option: its line plus the indented lines after it (the
-  # description, where the choices may be)
-  local -a ents vals sargs
-  local cur
-  for l in "${(@f)REPLY}"; do
-    if [[ $l == [[:space:]]#-* ]]; then
-      [[ -n $cur ]] && ents+=( "$cur" ); cur=$l
-    elif [[ -n $cur && $l == [[:space:]]##[^[:space:]]* ]]; then
-      cur+="  ${l##[[:space:]]#}"
-    else
-      [[ -n $cur ]] && ents+=( "$cur" ); cur=
+  # For each option that takes a value: its values (_zhc_value_specs),
+  # kept under the text's name for the session
+  local -a sargs
+  if [[ -n $tid ]] && (( ${+_zhc_vs_sargs[$tid]} )); then
+    sargs=( ${(ps:\0:)_zhc_vs_sargs[$tid]} ) vargs=( ${(ps:\0:)_zhc_vs_vargs[$tid]} )
+  else
+    _zhc_value_specs "$text"
+    if [[ -n $tid ]]; then
+      _zhc_memo_full _zhc_vs_sargs _zhc_vs_vargs
+      _zhc_vs_sargs[$tid]=${(pj:\0:)sargs} _zhc_vs_vargs[$tid]=${(pj:\0:)vargs}
     fi
-  done
-  [[ -n $cur ]] && ents+=( "$cur" )
-  # For each option that takes a value: its values, from the help format
-  # (argparse {a,b}, clap, commander) or the description ("WHEN is
-  # 'always', 'never', or 'auto'"). Long options get a pattern after "--"
-  # (vargs); short ones ("-e ENV") a spec of their own (sargs), as
-  # _arguments' "--" reads only whether long options take values.
-  local optpart arg sh d act rep n an
-  local -a names
-  local -A zhc_prose_memo
-  for l in $ents; do
-    optpart=${${l##[[:space:]]#}%%[[:space:]][[:space:]]*}
-    o= arg= sh= vals=() rep=
-    d=${${l##[[:space:]]#}#$optpart}
-    d=${${d##[[:space:]]#}//\\/}
-    d=${${${d//\[/(}//\]/)}//:/-}
-    # Options that may be given more than once stay offered after use
-    if [[ $d == (#i)*((can|may) be (repeated|given more than once|used more than once|specified more than once|used multiple times|given multiple times|specified multiple times)|repeatable)* \
-          && $optpart != *\[no-\]* ]]; then
-      rep='*'
-      names=( ${${${(M)${(s: :)${optpart//,/ }}:#-*}%%\[*}%%=*} )
-      names=( ${(M)names:#(-[[:alnum:]]|--[[:alnum:]][[:alnum:]_-]#)} )
-    fi
-    if [[ $optpart =~ '(--[[:alnum:]][[:alnum:]_-]*)\[?=(\{[^}]*\}|<[^>]+>|[^][:space:],]+)' ]]; then
-      o=$match[1] arg=$match[2]
-    fi
-    if [[ $optpart =~ '(^|[[:space:],])-([[:alnum:]]) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*)([[:space:],]|$)' ]]; then
-      sh=$match[2]; [[ -n $arg ]] || arg=$match[3]
-    elif [[ -n $o && $optpart != *--*\[=* \
-          && $optpart =~ '(^|[[:space:],])-([[:alnum:]]),[[:space:]]*--' ]]; then
-      # "-b, --bind ADDRESS": the short option takes the same value (GNU,
-      # new argparse, cobra, clap), unless it is optional ("--color[=WHEN]")
-      sh=$match[2]
-    fi
-    if [[ -z $o && -z $sh ]]; then
-      [[ -n $rep ]] && for n in $names; do sargs+=( "*${n}[$d]" ); done
-      continue
-    fi
-    if [[ $arg =~ '^\{([^}]*)\}$' ]]; then                   # argparse {a,b}
-      vals=( ${(s:|:)${${match[1]//,/|}//[[:space:]]/}} )
-    elif [[ $l =~ '\[possible values: ([^]]*)\]' ]]; then    # clap
-      vals=( ${(s:,:)${match[1]//[[:space:]]/}} )
-    elif [[ $l =~ '\(choices: ([^)]*)\)' ]]; then            # commander
-      v=${match[1]%%default:*}
-      vals=( ${(Q)${(z)${v//,/ }}} )
-    else
-      _zhc_prose_values "$l" "${${arg#<}%>}" "$text"; vals=( $reply )
-    fi
-    if (( $#vals )); then
-      act="(${(j: :)${(@q)vals}})"
-    else
-      # DIR, FILE, HOST, USER, URL, PORT ...
-      _zhc_kind "$arg" loose; act=${REPLY:- }
-    fi
-    [[ -n $o && $act != ' ' ]] && vargs+=( "$o(|\\[)=*:${o#--}:$act" )
-    [[ $arg == \{* || -z $arg ]] && arg=value
-    an=${(L)${${arg#<}%>}}
-    if [[ -n $rep ]]; then
-      for n in $names; do
-        if [[ $n == --* && $optpart == *$n\[=* ]]; then sargs+=( "*$n=-[$d]::$an:$act" )
-        elif [[ $n == --* && $n == $o ]]; then sargs+=( "*$n=[$d]:$an:$act" )
-        elif [[ $n == -$sh ]]; then sargs+=( "*${n}[$d]:$an:$act" )
-        else sargs+=( "*${n}[$d]" )
-        fi
-      done
-      continue
-    fi
-    [[ -n $sh ]] && sargs+=( "-${sh}[$d]:$an:$act" )
-  done
+  fi
 
   # Complete as if "cmd sub" were the command: _call_program evals the help
   # call, so it runs "cmd sub --help", and _arguments keeps a separate cache
