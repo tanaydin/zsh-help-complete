@@ -135,7 +135,7 @@ _zhc_help() {
   (( timedout )) && return 0
   _zhc_memo_key=$key _zhc_memo_text=$REPLY
   # A timeout may be transient (cold start), so that result is not kept
-  if [[ -n $cf ]] && command mkdir -p -m 700 $dir 2>/dev/null; then
+  if [[ -n $cf ]] && _zhc_mkdir $dir; then
     { print -r -- $key; print -r -- "$best" } >| $cf.$$ 2>/dev/null \
       && command mv -f $cf.$$ $cf 2>/dev/null
   fi
@@ -209,7 +209,7 @@ _zhc_man() {
       # (not in (( )): it would join the lines before matching)
       local -a optlines=( ${(M)${(f)text}:#[[:space:]]#-*} )
       (( $#optlines )) || text=
-      if [[ -n $cf ]] && command mkdir -p -m 700 ${cf:h} 2>/dev/null; then
+      if [[ -n $cf ]] && _zhc_mkdir ${cf:h}; then
         print -r -- "$key"$'\n'"$text" >| $cf.$$ 2>/dev/null \
           && command mv -f $cf.$$ $cf 2>/dev/null
       fi
@@ -241,6 +241,13 @@ _zhc_sandbox() {
   fi
   reply=( $_zhc_sandbox_prefix )
   [[ $reply != - ]]
+}
+
+# Creates a private directory. Succeeds if it exists afterwards: on Windows
+# (MSYS2/Cygwin) mkdir -m can fail to set the mode after creating it.
+_zhc_mkdir() {
+  command mkdir -p -m 700 $1 2>/dev/null
+  [[ -d $1 ]]
 }
 
 # REPLY = absolute path of the executable a command word runs (symlinks resolved)
@@ -324,7 +331,7 @@ _zhc_record() {
     done
   fi
   [[ $action == forget ]] || keep+=( "$action"$'\t'"$stamp"$'\t'"$file" )
-  command mkdir -p -m 700 ${df:h} 2>/dev/null
+  _zhc_mkdir ${df:h}
   print -rl -- $keep >| $df.$$ && command mv -f $df.$$ $df
 }
 
@@ -536,7 +543,7 @@ _zhc_install_completion() {
   done
   [[ -n $out ]] || { print -u2 "zhc: $name didn't print a zsh completion (tried \"completion zsh\", \"completions zsh\")"; return 1 }
   _zhc_completions_dir; dir=$REPLY
-  command mkdir -p -m 700 $dir || return 1
+  _zhc_mkdir $dir || { print -u2 "zhc: can't create $dir"; return 1 }
   print -r -- "$out" >| $dir/_$name || return 1
   (( ${fpath[(Ie)$dir]} )) || fpath=( $dir $fpath )
   unfunction _$name 2>/dev/null
