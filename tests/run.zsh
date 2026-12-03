@@ -442,7 +442,7 @@ if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
   complete_line 1 'fakeman sub --' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
   [[ ! -e $tmp/RAN_MAN && ${out[(I)*fakeman sub --sub-opt*]} -gt 0 ]]
   check "default (man only): man pages work (also for subcommands)" $(( ! $? ))
-  [[ $(head -1 $tmp/.cache/zsh-help-complete/man%fakeman-sub 2>/dev/null) == m2\|*fakeman-sub.1\|* ]]
+  [[ $(head -1 $tmp/.cache/zsh-help-complete/man%fakeman-sub 2>/dev/null) == m3\|*fakeman-sub.1\|* ]]
   check "man: the parsed page is kept in a file, keyed by the man page file" $(( ! $? ))
   command rm -f $tmp/.cache/zsh-help-complete/man%fakeman
   znotab=1 complete_line 1 'fakeman ' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
@@ -699,6 +699,76 @@ if (( mantests )); then
     print "skip - translated man page SYNOPSIS (no UTF-8 locale)"
   fi
 fi
+
+# Man page COMMANDS entries: a long name with the description on the next
+# line, a name as wide as the tag column with it one space after
+cat > $tmp/man/man1/fakecmds.1 <<'X'
+.TH FAKECMDS 1
+.SH NAME
+fakecmds \- test
+.SH COMMANDS
+.TP
+.B run
+run it
+.TP
+.B rollback-everything
+go back
+.TP
+.B status
+show state
+X
+printf '#!/bin/sh\ntouch %s/RAN_CMDS\n' $tmp > $tmp/bin/fakecmds; chmod +x $tmp/bin/fakecmds
+cat > $tmp/man/man1/fakecmds-run.1 <<'X'
+.TH FAKECMDS-RUN 1
+.SH OPTIONS
+.TP
+\fB\-\-fast\fR
+do it quickly
+X
+if (( mantests )); then
+  complete_line 1 'fakecmds ' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
+  check "man COMMANDS: a description on the next line, and one space after the name" \
+    $(( ${out[(I)*run*run it*]} && ${out[(I)*rollback-everything*go back*]} && ${out[(I)*status*show state*]} ))
+  out=$(zcmd "zhc generate --print fakecmds")
+  print -r -- "$out" > $tmp/gen2.zsh; zsh -n $tmp/gen2.zsh; r=$?
+  [[ $r == 0 && $out == *"(run)"* && $out == *"'--fast[do it quickly]'"* && $out == *"'status:show state'"* && ! -e $tmp/RAN_CMDS ]]
+  check "generate: subcommands with their own man page get their options" $(( ! $? ))
+fi
+
+# Values and arguments named HOST, USER, PORT ...; arguments by position
+cat > $tmp/bin/fakekinds <<'X'
+#!/bin/sh
+# handles --help
+cat <<H
+Usage: fakekinds [OPTION]... FILE DIR
+  --host=HOST     the server
+  --user=USER     who
+H
+X
+chmod +x $tmp/bin/fakekinds
+complete_line 1 'fakekinds --host local'
+check "values: HOST completes host names" $(( ${out[(I)*localhost*]} ))
+complete_line 1 'fakekinds --user roo'
+check "values: USER completes user names" $(( ${out[(I)*fakekinds --user root*]} ))
+complete_line 1 'fakekinds ad'
+check "arguments by position: the first (FILE) completes files" $(( ${out[(I)*adfile*]} ))
+complete_line 1 'fakekinds adfile.txt a'
+check "arguments by position: the second (DIR) completes directories only" $(( ${out[(I)*fakekinds adfile.txt adir/*]} ))
+
+# The zhc command's own completion
+complete_line 1 'zhc gen'
+check "zhc completion: actions" $(( ${out[(I)*zhc generate*]} ))
+complete_line 1 'zhc cache pr'
+check "zhc completion: cache actions" $(( ${out[(I)*zhc cache prune*]} ))
+
+# zhc cache prune: entries of commands or man pages that are gone
+cd_=$tmp/.cache/zsh-help-complete; mkdir -p $cd_
+print -r -- "v2|$tmp/bin/fakekinds|x" > $cd_/keep
+print -r -- "v2|$tmp/bin/nosuchtool|x" > $cd_/gone
+print -r -- "m1|$tmp/man/man1/fakeman.1|x" > $cd_/oldformat
+out=$(zcmd "zhc cache prune")
+[[ -e $cd_/keep && ! -e $cd_/gone && ! -e $cd_/oldformat && $out == *"removed 2 of"* ]]
+check "cache prune: removes entries of gone commands and the old format, keeps the rest" $(( ! $? ))
 
 out=$(zcmd "zhc doctor")
 [[ $out == *"zsh: "*$ZSH_VERSION* && $out == *"man: "*only* && $out == *"sandbox:"* && $out == *"fish:"* && $out == *"cache:"* ]]

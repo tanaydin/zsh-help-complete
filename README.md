@@ -141,11 +141,14 @@ zhc deny  sometool            # never run it
 zhc forget mytool             # ask again next time
 zhc list                      # show the answers
 zhc cache list                # what is cached (help output, man pages)
+zhc cache prune               # remove entries of commands and man pages that are gone
 zhc cache clear               # remove the cache
 zhc install-completion mytool # install mytool's own zsh completion (see below)
 zhc generate mytool           # write a zsh completion from what is read (see below)
 zhc doctor                    # what the plugin can use here: zsh, man, sandbox, fish, ...
 ```
+
+`zhc <Tab>` completes these actions, and the command names after them.
 
 ### Why no options? `zhc explain`
 
@@ -248,7 +251,9 @@ where the short option takes the long one's value. Then:
   and can also be 'auto' or 'never'` (ls), `sort by WORD instead of name:
   none (-U), size (-S), ...`, `one of: json, yaml`, and a table below
   `FORMAT is one of the following:` (tar);
-- values named like `DIR` complete directories, `FILE` or `PATH` files;
+- values named like `DIR` complete directories, `FILE` or `PATH` files,
+  `HOST` host names, `USER` user names, `URL` URLs, `PORT` ports, `GROUP`
+  groups;
 - other values (`TAG`) complete nothing, so you don't get a misleading file
   list.
 
@@ -282,10 +287,14 @@ zstyle ':zhc:*' fish no                           # don't read them
 
 Words that aren't options complete what the command's man page SYNOPSIS or
 its `Usage:` line names: `DIR` or `<directory>` directories, `FILE`, `PATH`,
-`SOURCE` or `DEST` files, `HOST` hosts, `URL` URLs, `USER` users.
-`rmdir [OPTION]... DIRECTORY...` completes only directories. Placeholders
-that belong to an option (`-o FILE`) are skipped. When the line names none of
-these, or kinds that don't go together, files etc. are completed as usual.
+`SOURCE` or `DEST` files, `HOST` hosts, `URL` URLs, `USER` users, `PORT`
+ports. `rmdir [OPTION]... DIRECTORY...` completes only directories.
+Placeholders that belong to an option (`-o FILE`) are skipped. When there is
+one usage line and its arguments are of different kinds, each position gets
+its own: `tool FILE DIR` completes files first, then directories;
+`ssh-like HOST PORT` hosts, then ports. When the line names none of these,
+kinds that don't go together, or a repeated argument before others
+(`cp SOURCE... DIRECTORY`), files etc. are completed as usual.
 
 ## Own completions
 
@@ -327,7 +336,9 @@ For a tool without such a subcommand, `zhc generate mytool` writes a zsh
 completion of its own from what the plugin reads (man page, fish completion
 file, or with `man yes` its `--help`): an `_arguments` call with the options
 and their descriptions, option values, `-v`/`--verbose` as alternatives,
-options that may be repeated, subcommand names and what arguments are. It
+options that may be repeated, subcommand names and what arguments are.
+Subcommands with a man page or fish completion of their own
+(`mytool-deploy`) get their options too; they are never run for it. It
 goes in the same directory as above and is used from then on, so you can
 edit it, or send it to the tool's authors. `zhc generate --print mytool`
 writes it to the terminal instead.
@@ -462,6 +473,10 @@ CI runs them on Ubuntu and macOS; in containers on Debian, Ubuntu 22.04
 (zsh 5.8), Fedora, Arch, openSUSE Tumbleweed and Alpine (busybox, mandoc); in
 VMs on FreeBSD, OpenBSD, NetBSD and DragonFly BSD; and, experimentally, on
 Windows under MSYS2.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
