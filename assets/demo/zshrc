@@ -1,7 +1,8 @@
-# Shell setup for the demo recording (assets/demo.tape)
+# Shell setup for the demo recording (assets/demo.tape): the plugin with its
+# default settings, so nothing is ever run; deploy has man pages
 autoload -U compinit && compinit -u
 source $ZHC_ROOT/zsh-help-complete.plugin.zsh
-zstyle ':zhc:*' man yes  # deploy.py has no man page: read its --help
-zstyle ':zhc:*' ask no   # the recording shows completion, not the first-run question
+path=( $ZDOTDIR/bin $path )
+export MANPATH=$ZDOTDIR/man:
 zstyle ':completion:*:descriptions' format '%F{yellow}%d%f'
 PROMPT='%F{cyan}~/project%f %F{magenta}❯%f '

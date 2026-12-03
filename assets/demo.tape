@@ -11,14 +11,15 @@ Set Theme "Catppuccin Mocha"
 Set TypingSpeed 70ms
 
 Hide
-Type "export ZHC_ROOT=$PWD ZDOTDIR=$(mktemp -d); export XDG_CACHE_HOME=$ZDOTDIR/.cache; cp assets/demo/zshrc $ZDOTDIR/.zshrc; cp assets/demo/deploy.py $ZDOTDIR/; cd $ZDOTDIR; exec zsh" Enter
+Type "export ZHC_ROOT=$PWD ZDOTDIR=$(mktemp -d); export XDG_CACHE_HOME=$ZDOTDIR/.cache; cp assets/demo/zshrc $ZDOTDIR/.zshrc; mkdir $ZDOTDIR/bin; cp assets/demo/deploy $ZDOTDIR/bin/; cp -R assets/demo/man $ZDOTDIR/; cd $ZDOTDIR; exec zsh" Enter
 Sleep 1.5s
 Type "clear" Enter
 Sleep 300ms
 Show
 
-# Your own script: subcommands, options and values come from its --help
-Type "./deploy.py "
+# Default settings: subcommands, options and values come from man pages;
+# deploy itself is never run
+Type "deploy "
 Sleep 500ms
 Tab
 Sleep 2.5s
@@ -43,9 +44,15 @@ Sleep 700ms
 Type "--dr"
 Sleep 300ms
 Tab
-Sleep 900ms
+Sleep 1.2s
+Ctrl+U
+Sleep 300ms
+
+# Where the options come from
+Type "zhc explain deploy run"
+Sleep 400ms
 Enter
-Sleep 1.8s
+Sleep 3.5s
 
 # A command whose own zsh completion finds nothing here (zsh 5.9's _mv)
 Type "mv --backup --"

@@ -1,0 +1,22 @@
+.TH DEPLOY 1
+.SH NAME
+deploy \- ship the project
+.SH SYNOPSIS
+\fBdeploy\fR [\fIOPTION\fR]... \fICOMMAND\fR
+.SH OPTIONS
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+say more
+.TP
+\fB\-c\fR, \fB\-\-config\fR=\fIFILE\fR
+read settings from FILE
+.SH COMMANDS
+.TP
+.B run
+deploy the current version
+.TP
+.B rollback
+go back to the previous version
+.TP
+.B status
+show what is deployed where

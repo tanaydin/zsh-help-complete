@@ -4,13 +4,14 @@
 
 Tab completion of options for **every** command that has no completion
 definition of its own. Pressing Tab on a word starting with `-` reads the
-command's man page and suggests its options; if there are no
-suggestions, zsh falls back to its normal behavior (file/directory completion).
+command's man page (or its fish completion file) and suggests its options;
+if there are no suggestions, zsh falls back to its normal behavior
+(file/directory completion).
 
 > [!NOTE]
-> **By default only man pages are read: no program is ever run.** Commands
-> without a man page (your own scripts, many newer CLIs) are completed only
-> after you opt in with
+> **By default only man pages and fish completion files are read: no
+> program is ever run.** Commands with neither (your own scripts, many newer
+> CLIs) are completed only after you opt in with
 >
 > ```sh
 > zstyle ':zhc:*' man yes
@@ -226,15 +227,40 @@ already (see [Safety](#safety)).
 ## Option values
 
 Options that take a value are recognized in the forms `--tag TAG`,
-`--tag=TAG`, `--env {a,b}`, `--color <WHEN>` and `--name string` (Go), so
-`tool --tag v1 --<Tab>` skips the value. Then:
+`--tag=TAG`, `--color[=WHEN]`, `--env {a,b}`, `--color <WHEN>` and
+`--name string` (Go), so `tool --tag v1 --<Tab>` skips the value. Short
+options too: `-e ENV, --env ENV` (argparse), `-f FILE, --file=FILE`
+(optparse), `-o FILE --output=FILE` (docopt), and `-b, --bind ADDRESS`,
+where the short option takes the long one's value. Then:
 
 - listed choices are offered: argparse `{staging,production}`, clap
   `[possible values: auto, always, never]`, commander
   `(choices: "fast", "careful")`, also when they continue on the next line;
+- choices written in the description are offered too: `WHEN is 'always',
+  'never', or 'auto'` (GNU grep), `The WHEN argument defaults to 'always'
+  and can also be 'auto' or 'never'` (ls), `sort by WORD instead of name:
+  none (-U), size (-S), ...`, `one of: json, yaml`, and a table below
+  `FORMAT is one of the following:` (tar);
 - values named like `DIR` complete directories, `FILE` or `PATH` files;
 - other values (`TAG`) complete nothing, so you don't get a misleading file
   list.
+
+## fish completion files
+
+Many tools install a completion file for the fish shell
+(`/usr/share/fish/vendor_completions.d/tool.fish`), even where fish isn't
+installed. When a command has no man page, its options, option values and
+subcommands are read from that file, without running anything. Only static
+`complete` lines are used: files that ask the program itself (cobra's
+`__complete`, argcomplete) give nothing, and values that fish code computes
+are left out. The directories searched are `~/.config/fish/completions` and
+`fish/vendor_completions.d` and `fish/completions` under `$XDG_DATA_DIRS`
+(default `/usr/local/share:/usr/share`) and `/opt/homebrew/share`:
+
+```zsh
+zstyle ':zhc:*' fish-dirs ~/my-fish-completions   # replaces the list
+zstyle ':zhc:*' fish no                           # don't read them
+```
 
 ## Arguments
 
@@ -252,8 +278,7 @@ when that completion finds nothing for a word starting with `-` does the
 plugin step in and read the options from the man page (or, with `man yes`,
 from the help output, asking first). For example, zsh 5.9's `_mv` declares `--backup=` as taking a
 separate argument, so `mv --backup --<Tab>` normally suggests nothing; with
-this plugin it lists mv's options (this step-in needs zsh 5.9 or later; on
-5.8 it doesn't happen). This works through a `_zhc_fallback`
+this plugin it lists mv's options. This works through a `_zhc_fallback`
 completer that the plugin inserts after `_complete` in the `completer` style.
 If you set that style after loading the plugin, add `_zhc_fallback` after
 `_complete` yourself:
@@ -315,6 +340,8 @@ zstyle ':zhc:*' ask no                          # don't ask before the first run
 zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions  # (default)
 zstyle ':zhc:*' script-check no                 # run scripts even without signs of --help handling
 zstyle ':zhc:*' man no                          # don't read man pages; always run --help
+zstyle ':zhc:*' fish no                         # don't read fish completion files
+zstyle ':zhc:*' fish-dirs ~/.config/fish/completions  # where to look for tool.fish
 zstyle ':zhc:*' sandbox no                      # run help outside the sandbox (default: read-only, no network)
 zstyle ':zhc:*' help-options --help             # help flags to try (default: only --help)
 zstyle ':zhc:cmd:mytool' help-options --help -hh  # also try -hh for mytool
@@ -325,6 +352,7 @@ zstyle ':zhc:*' allow-paths no                  # never run executables given by
 zstyle ':zhc:*' subcommands no                  # no subcommand names; "tool sub --" uses "tool --help"
 zstyle ':zhc:cmd:go' subcommand-help help       # subcommand help is "go help build", not "go build --help"
 zstyle ':zhc:*' suggest-completion no           # don't point out "tool completion zsh"
+zstyle ':zhc:*' prefetch no                     # don't read man pages in the background as you type
 zstyle ':zhc:*' fallback no                     # leave commands with their own completion alone
 zstyle ':zhc:*' ignore '--foo*'                 # option patterns to drop (default none)
 zstyle ':zhc:*' cache no                        # don't keep help output and man pages in files
@@ -335,8 +363,8 @@ zstyle ':zhc:*' enabled no                      # disable
 With several help flags, each is tried in turn and the output with the most
 option lines wins. If one times out, the remaining flags are skipped.
 
-Apart from `man`, `subcommands`, `fallback`, `ignore`, `suggest-completion`
-and `enabled`, these
+Apart from `man`, `fish`, `fish-dirs`, `subcommands`, `fallback`, `ignore`,
+`suggest-completion`, `prefetch` and `enabled`, these
 settings matter only when commands are run (`man yes` or `man no`).
 
 The help output is kept in files under `~/.cache/zsh-help-complete`
@@ -348,7 +376,10 @@ Tab, without restarting the shell. A help call that timed out is not kept.
 
 Options read from man pages are kept there too (`man%<page>`), keyed by the
 man page file and its mtime, size and inode, so a new shell doesn't render the
-page again; an updated man page is re-read.
+page again; an updated man page is re-read. And as soon as you have typed a
+command without a completion of its own and a space, its man page is read in
+the background, so even the first Tab finds it ready
+(`zstyle ':zhc:*' prefetch no` turns that off; nothing is run either way).
 
 ## Demo
 
@@ -377,6 +408,12 @@ unlisted words, denylisted subcommands), the styles, stepping in when a
 command's own completion finds nothing (and staying out when it works),
 re-reading an updated tool in the same shell, the file cache, a hanging
 `--help`, the denylist, and the fallback to file completion.
+
+`tests/corpus` holds the real help output of common tools (GNU ls and tar,
+ugrep, curl, wget, rsync, jq, ripgrep, Python's argparse, pip, uv, cargo,
+gh, docker) with what completing them must give, so a change in parsing
+shows up on real formats, not only on the fake commands. To add a tool, put
+its output in `tests/corpus/<tool>.txt` and a line in `tests/corpus/expect`.
 
 CI runs them on Ubuntu and macOS; in containers on Debian, Ubuntu 22.04
 (zsh 5.8), Fedora, Arch, openSUSE Tumbleweed and Alpine (busybox, mandoc); in

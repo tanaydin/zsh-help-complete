@@ -1,0 +1,18 @@
+.TH DEPLOY-RUN 1
+.SH NAME
+deploy-run \- deploy the current version
+.SH SYNOPSIS
+\fBdeploy run\fR [\fIOPTION\fR]...
+.SH OPTIONS
+.TP
+\fB\-e\fR, \fB\-\-env\fR \fIENV\fR
+where to deploy; ENV is \(aqstaging\(aq or \(aqproduction\(aq
+.TP
+\fB\-t\fR, \fB\-\-tag\fR \fITAG\fR
+the version to deploy
+.TP
+\fB\-\-dry\-run\fR
+show what would happen
+.TP
+\fB\-\-force\fR
+deploy even if checks fail

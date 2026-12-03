@@ -1,0 +1,4 @@
+#!/bin/sh
+# The demo tool. The plugin never runs it: its options come from man pages.
+echo "deploy: this would deploy for real" >&2
+exit 1

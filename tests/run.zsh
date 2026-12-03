@@ -186,6 +186,24 @@ printf '%s\r\n' \
   '  --long LONG, --alias LONG   two long names with a value'
 printf '\033[1m  --colored\033[0m   colored help\n'
 X
+# No man page, but a fish completion file (and running it would be noticed)
+cat > $tmp/bin/fakefish <<X
+#!/bin/sh
+touch $tmp/RAN_FISH
+X
+mkdir -p $tmp/fish
+cat > $tmp/fish/fakefish.fish <<'X'
+# static lines, as clap and hand-written files have them
+complete -c fakefish -n "__fish_use_subcommand" -s v -l verbose -d 'Be verbose'
+complete -c fakefish -n "__fish_use_subcommand" -l format -x -a 'json yaml' -d 'Output format'
+complete -c fakefish -n "__fish_use_subcommand" -s o -l output -r \
+    -d 'Output file'
+complete -c fakefish -n "__fish_use_subcommand" -f -a build -d 'Build it'
+complete -c fakefish -n "__fish_use_subcommand" -f -a deploy -d 'Deploy it'
+complete -c fakefish -n "__fish_seen_subcommand_from build" -l release -d 'Release build'
+# computed by fish code: left out
+complete -c fakefish -f -a '(__fakefish_dynamic)'
+X
 cat > $tmp/files/plain.sh <<X
 #!/bin/sh
 touch $tmp/RAN_PLAIN; echo "  --plain   plain option"
@@ -245,7 +263,8 @@ complete_line() {
       if zpty -r -t z chunk; then out+=$chunk; last=$EPOCHREALTIME; else sleep 0.05; fi
     done
   fi
-  zpty -w -n z "$2"$'\t\C-x%'
+  # (znotab=1: type the line without Tab, e.g. to see what typing alone does)
+  if (( znotab )); then zpty -w -n z "$2"$'\C-x%'; else zpty -w -n z "$2"$'\t\C-x%'; fi
   start=$EPOCHREALTIME
   while (( EPOCHREALTIME - start < ${3:-6} )) && [[ $out != *ZHC_DONE* ]]; do
     if zpty -r -t z chunk; then out+=$chunk; else sleep 0.05; fi
@@ -257,16 +276,15 @@ check() { # name, condition result
   if (( $2 )); then print "ok   - $1"; (( pass++ )); else print "FAIL - $1\n---\n$out\n---"; (( fail++ )); fi
 }
 
-# zsh 5.9 behavior: its _gnu_generic errors on malformed help, and _complete
-# returns non-zero when an own completion finds nothing (on 5.8 it doesn't,
-# so the completers after it, like _zhc_fallback, aren't tried)
+# zsh 5.9 behavior: its _gnu_generic errors on malformed help (5.8's
+# _arguments reads those lines differently)
 autoload -U is-at-least
 is-at-least 5.9 && zsh59=1 || zsh59=0
 if (( zsh59 )); then
   complete_line 0 'fakebroken --al'
   check "baseline: _gnu_generic errors on malformed help" $(( ${out[(I)*invalid option definition*]} ))
 else
-  print "skip - zsh 5.9 baseline (_gnu_generic) and own-completion fallback tests on zsh $ZSH_VERSION"
+  print "skip - zsh 5.9 baseline (_gnu_generic errors) on zsh $ZSH_VERSION"
 fi
 
 complete_line 1 'fakebroken --al'
@@ -418,6 +436,11 @@ if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
   check "default (man only): man pages work (also for subcommands)" $(( ! $? ))
   [[ $(head -1 $tmp/.cache/zsh-help-complete/man%fakeman-sub 2>/dev/null) == m1\|*fakeman-sub.1\|* ]]
   check "man: the parsed page is kept in a file, keyed by the man page file" $(( ! $? ))
+  command rm -f $tmp/.cache/zsh-help-complete/man%fakeman
+  znotab=1 complete_line 1 'fakeman ' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
+  for i in {1..30}; do [[ -e $tmp/.cache/zsh-help-complete/man%fakeman ]] && break; sleep 0.1; done
+  [[ -e $tmp/.cache/zsh-help-complete/man%fakeman && ! -e $tmp/RAN_MAN ]]
+  check "prefetch: typing 'fakeman ' reads its man page in the background (before any Tab)" $(( ! $? ))
   print -r -- "  --from-cache   only in the cache file" >> $tmp/.cache/zsh-help-complete/man%fakeman-sub
   complete_line 1 'fakeman sub --from' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
   check "man: a new shell uses the file instead of rendering the page" $(( ${out[(I)*fakeman sub --from-cache*]} ))
@@ -458,10 +481,8 @@ check "help-options: the flag listing the most options wins (-hh)" $(( ${out[(I)
 complete_line 1 './localtool --ba' 6 "zstyle ':zhc:*' allow-paths no"
 check "allow-paths no: executable given by path is not run" $(( ! ${out[(I)*localtool --basic*]} ))
 
-if (( zsh59 )); then
-  complete_line 1 'fakemv --backup --' 6 "source $tmp/comp.zsh"
-  check "own completion finds nothing: options read from help (fakemv --backup --)" $(( ${out[(I)*fakemv --backup --verbose*]} ))
-fi
+complete_line 1 'fakemv --backup --' 6 "source $tmp/comp.zsh"
+check "own completion finds nothing: options read from help (fakemv --backup --)" $(( ${out[(I)*fakemv --backup --verbose*]} ))
 
 complete_line 1 'fakemv --backup --' 6 "source $tmp/comp.zsh; zstyle ':zhc:*' fallback no"
 check "fallback no: own completion is left alone" $(( ! ${out[(I)*fakemv --backup --verbose*]} ))
@@ -470,7 +491,7 @@ complete_line 1 'fakegood --' 6 "source $tmp/comp.zsh"
 [[ ! -e $tmp/RAN_GOOD && ${out[(I)*fakegood --good*]} -gt 0 ]]
 check "working own completion is used, command is not run" $(( ! $? ))
 
-if (( zsh59 )) && [[ -x /bin/mv || -x /usr/bin/mv ]] && mv --help 2>/dev/null | grep -q -- '--backup\['; then
+if [[ -x /bin/mv || -x /usr/bin/mv ]] && mv --help 2>/dev/null | grep -q -- '--backup\['; then
   complete_line 1 'mv --backup --verb'
   check "real mv: --backup --verb completes to --verbose" $(( ${out[(I)*mv --backup --verbose*]} ))
 fi
@@ -490,7 +511,7 @@ check "cache no: command is run again" $(( $(runs) > first && ${out[(I)*fakecoun
 n=$(runs)
 complete_line 1 'fakecount --cou' 6 "zstyle ':zhc:*' cache no; zstyle -d ':zhc:*' man"
 check "default (man only): a command without a man page is never run" $(( $(runs) == n && ! ${out[(I)*fakecount --counted*]} ))
-check "default (man only): the list says there is no man page and how to read --help" $(( ${out[(I)*no man page for fakecount*man yes*]} ))
+check "default (man only): the list says there is no man page and how to read --help" $(( ${out[(I)*no man page or fish completion for fakecount*]} ))
 
 # zhc explain: says where options come from, runs nothing
 explain() {
@@ -512,7 +533,7 @@ out=( "${(@f)$(explain "zstyle ':zhc:*' man yes" $tmp/files/plain.sh)}" )
 check "explain: script check" $(( ${out[(I)result:*script check*]} ))
 if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
   out=( "${(@f)$(explain '' 'fakeman sub')}" )
-  check "explain: a subcommand's man page" $(( ${out[(I)man page:*fakeman-sub*--sub-opt*]} && ${out[(I)result:*man page*]} ))
+  check "explain: a subcommand's man page" $(( ${out[(I)source:*man page fakeman-sub*--sub-opt*]} && ${out[(I)result:*man page*]} ))
 fi
 
 complete_line 1 'fakebroken file_'
@@ -527,6 +548,51 @@ check "corner cases: -e ENV, --env ENV / -f FILE, --file=FILE / -o FILE --output
 check "corner cases: --shout / --no-shout, a second long name, color codes" $(( ${out[(I)*--no-shout*]} && ${out[(I)*--alias*]} && ${out[(I)*--colored*]} ))
 complete_line 1 'fakecorner --env x --fi'
 check "corner cases: the short option's value form still marks --env as taking one" $(( ${out[(I)*fakecorner --env x --file*]} ))
+
+# fish completion files: read when there is no man page; nothing is run
+fish="zstyle -d ':zhc:*' man; zstyle ':zhc:*' fish-dirs $tmp/fish"
+complete_line 1 'fakefish --' 6 "$fish"
+[[ ! -e $tmp/RAN_FISH && $out == *--verbose* && $out == *--format* && $out == *--output* ]]
+check "fish: options from tool.fish, without running the tool" $(( ! $? ))
+complete_line 1 'fakefish --format ' 6 "$fish"
+check "fish: values (-a 'json yaml')" $(( ${out[(I)*json*]} && ${out[(I)*yaml*]} ))
+complete_line 1 'fakefish ' 6 "$fish"
+check "fish: subcommand names with descriptions" $(( ${out[(I)*build*Build it*]} && ${out[(I)*deploy*Deploy it*]} ))
+complete_line 1 'fakefish build --rel' 6 "$fish"
+check "fish: a subcommand's options (__fish_seen_subcommand_from)" $(( ${out[(I)*fakefish build --release*]} ))
+complete_line 1 'fakefish -o ad' 6 "$fish"
+check "fish: a short option that takes a file (-s o -r)" $(( ${out[(I)*adfile*]} ))
+complete_line 1 'fakefish --' 6 "$fish; zstyle ':zhc:*' fish no"
+[[ ! -e $tmp/RAN_FISH && $out != *--verbose* ]]
+check "fish no: the file is not read (and nothing is run)" $(( ! $? ))
+
+# Real help output of common tools (tests/corpus): each runs as zc-<tool>
+# (a name without a man page or completion of its own)
+for f in $root/tests/corpus/*.txt; do
+  print -r -- "#!/bin/sh"$'\n'"# handles --help"$'\n'"cat '$f'" > $tmp/bin/zc-${f:t:r}
+  chmod +x $tmp/bin/zc-${f:t:r}
+done
+typeset -a corpus=( "${(@f)$(<$root/tests/corpus/expect)}" )
+for l in $corpus; do
+  [[ $l == \#* || $l != *\|*\|* ]] && continue
+  tool=${${l%%|*}//[[:space:]]/}
+  # "tool (5.9)": only on zsh 5.9 and later (older zsh gets no values for
+  # "--opt[=ARG]", see _zhc_run)
+  if [[ $tool == *\(5.9\) ]]; then
+    (( zsh59 )) || continue
+    tool=${tool%\(5.9\)}
+  fi
+  typed=${${${${l#*|}%%|*}##[[:space:]]#}%%[[:space:]]#}
+  want=${${l##*|}##[[:space:]]#}
+  complete_line 1 "zc-$tool $typed"
+  ok=1
+  for w in ${=want}; do
+    if [[ $w == !* ]]; then [[ $out == *${w#!}* ]] && ok=0
+    else [[ $out == *$w* ]] || ok=0
+    fi
+  done
+  check "corpus: $tool $typed -> $want" $ok
+done
 
 # A tool's own completion, "tool help sub", usage placeholders
 complete_line 1 'fakegen --gen-'

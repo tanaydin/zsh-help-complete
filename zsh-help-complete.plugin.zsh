@@ -25,9 +25,12 @@
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
+#   zstyle ':zhc:*' fish no                   # don't read fish completion files (read after man pages)
+#   zstyle ':zhc:*' fish-dirs ~/.config/fish/completions   # where to look for tool.fish
 #   zstyle ':zhc:*' sandbox no                # run help outside the sandbox (default: read-only, no network, via bwrap / sandbox-exec)
 #   zstyle ':zhc:*' ask no                    # don't ask before running a program the first time
 #   zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions   # where answers are kept (default)
+#   zstyle ':zhc:*' prefetch no               # don't read a command's man page in the background as you type it
 #   zstyle ':zhc:*' suggest-completion no     # don't point out "tool completion zsh"
 #   zstyle ':zhc:*' enabled no                # disable entirely
 #
@@ -64,9 +67,17 @@ typeset -g _zhc_arg_libs='(argparse|optparse|click|typer|docopt|commander|yargs|
 # file is used only while the executable and the settings are unchanged.
 # Arguments: command [subcommand...] help-flag
 _zhc_run() {
+  setopt localoptions extendedglob
   _zhc_help "$@"
+  # zsh before 5.9 turns "--backup[=CONTROL]" into an option that must take
+  # a value, also from the next word, so "mv --backup --<Tab>" would take
+  # "--" as that value and offer nothing. There it is a plain option.
+  (( _zhc_old_arguments )) \
+    && REPLY=${REPLY//(#b)(--[[:alnum:]][[:alnum:]_-]#)\[=[^[:space:],]#/$match[1]}
   print -r -- "$REPLY"
 }
+autoload -Uz is-at-least
+is-at-least 5.9 && typeset -gi _zhc_old_arguments=0 || typeset -gi _zhc_old_arguments=1
 
 # Same as _zhc_run, but sets REPLY instead of printing (no subshell needed).
 # Returns 1 when the program was not run (sandbox on but unavailable).
@@ -83,7 +94,7 @@ _zhc_help() {
   argv[-1]=()
 
   _zhc_man_mode $ctx; local mm=$REPLY
-  [[ $mm == no ]] || { _zhc_man "$@" && return 0 }
+  _zhc_static "$@" && return 0
   [[ $mm == only ]] && { REPLY=; return 1 }
 
   _zhc_resolve $1; h=$REPLY
@@ -144,11 +155,13 @@ _zhc_help() {
 
 # REPLY = help text ($1) made fit for _arguments (see its "--" part, which
 # reads an option line up to the first word that isn't an option):
-# 1. drop color codes and carriage returns
+# 1. drop color codes and carriage returns; "<file name>" -> "<file-name>"
 # 2. drop lines that break _arguments (see above)
 # 3. "-e ENV, --env ENV" (argparse), "-f FILE, --file=FILE" (optparse),
-#    "-o FILE --output=FILE" (docopt) -> "-e, --env ENV" etc.: the value of
-#    the short option would end the line's options before the long one
+#    "-o FILE --output=FILE" (docopt) -> "--env ENV, -e ENV" etc.: the value
+#    of the short option would end the line's options before the long one.
+#    Behind it, _arguments drops it as the start of the description, and
+#    _zhc_options still sees that -e takes a value.
 # 4. "--shout / --no-shout" (click) -> "--shout, --no-shout", same reason
 # 5. "--tag TAG", "--env {a,b}", "--color <WHEN>", "--name string" (Go)
 #    -> "--tag=TAG" etc., so _arguments knows the option takes a value
@@ -158,11 +171,14 @@ _zhc_clean() {
   setopt localoptions extendedglob
   local t=${1//$'\e'\[[0-9;]#m/}
   t=${t//$'\r'/}
+  # "<file name>", "<a[:b]>" (curl): one word without [ ] : inside
+  t=${t//(#b)<([^>$'\n']##)>/<${match[1]//[^[:alnum:]_|.-]/-}>}
   REPLY=$(print -r -- "$t" | command sed -E \
     -e '/(^|[[:space:],])--?[[:alnum:]][[:alnum:]_-]*\[[^=]/d' \
-    -e 's/(^|[[:space:],])(-[[:alnum:]]) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*)(,|[[:space:]]+-|[[:space:]][[:space:]]|$)/\1\2\4/' \
+    -e 's/^([[:space:]]*)(-[[:alnum:]]) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*)(,[[:space:]]*|[[:space:]]+)(--[[:alnum:]][[:alnum:]_-]*(=[^[:space:],]+| \{[^}]*\}| <[^>]+>| [A-Z][A-Z0-9_-]*)?)/\1\5, \2 \3  /' \
     -e 's/([[:alnum:]_-]) \/ (--?[[:alnum:]])/\1, \2/g' \
     -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/g' \
+    -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (<[^>]+>) /\1\2=\3  /g' \
     -e ':a' -e 's/(--[[:alnum:]][[:alnum:]_-]*=\{[^},]*),/\1|/' -e 'ta')
 }
 
@@ -229,6 +245,161 @@ _zhc_man() {
   fi
   REPLY=${_zhc_man_cache[$page]}
   [[ -n $REPLY ]]
+}
+
+# The fish completion file of a command ("tool.fish"), in fish's own and
+# the vendor completion directories (zstyle fish-dirs replaces the list)
+_zhc_fish_file() {
+  local d ctx=":zhc:cmd:$1"
+  local -a dirs
+  if ! zstyle -a $ctx fish-dirs dirs; then
+    dirs=( ${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions )
+    for d in ${(s.:.)${XDG_DATA_DIRS:-/usr/local/share:/usr/share}} /opt/homebrew/share; do
+      dirs+=( $d/fish/vendor_completions.d $d/fish/completions )
+    done
+  fi
+  for d in $dirs; do
+    [[ -r ${~d}/$1.fish ]] && { REPLY=${~d}/$1.fish; return 0 }
+  done
+  REPLY=; return 1
+}
+
+# REPLY = the options (and subcommands) a fish completion file describes for
+# the command and subcommands $@, written like help output, so the rest of
+# the plugin reads it the same way. Reading it runs nothing. Only static
+# "complete" lines are used: files that ask the program itself (cobra's
+# "__complete", argcomplete) give nothing, and values computed by a
+# function are left out.
+typeset -gA _zhc_fish_cache
+_zhc_fish() {
+  setopt localoptions extendedglob
+  local name=${1:t} file key line text w c v cond sub desc long arg ch val
+  local -a lines words names vals subsof opts cmds longs
+  local -i i j r x f F
+  [[ $1 != */* ]] || return 1
+  _zhc_fish_file $name || return 1
+  file=$REPLY
+  _zhc_stamp $file
+  key="$file|$REPLY|${argv[2,-1]}"
+  if (( ${+_zhc_fish_cache[$key]} )); then
+    REPLY=${_zhc_fish_cache[$key]}
+    [[ -n $REPLY ]]; return
+  fi
+  sub=${argv[-1]}; (( $# > 1 )) || sub=
+  # Join continuation lines
+  line=
+  for w in "${(@f)$(<$file)}"; do
+    if [[ $w == *\\ ]]; then line+="${w%\\} "; continue; fi
+    lines+=( "$line$w" ); line=
+  done
+  for line in $lines; do
+    [[ $line == [[:space:]]#complete[[:space:]]* ]] || continue
+    words=( "${(@Q)${(z)line}}" )
+    c= cond= desc= names=() vals=() r=0 x=0 f=0 F=0 v=
+    for (( i = 2; i <= $#words; i++ )); do
+      w=$words[i]
+      case $w in
+        (-c|--command)        c=$words[++i] ;;
+        (--command=*)         c=${w#*=} ;;
+        (-s|--short-option)   names+=( -$words[++i] ) ;;
+        (-l|--long-option)    names+=( --$words[++i] ) ;;
+        (--long-option=*)     names+=( --${w#*=} ) ;;
+        (-o|--old-option)     names+=( -$words[++i] ) ;;
+        (-d|--description)    desc=$words[++i] ;;
+        (--description=*)     desc=${w#*=} ;;
+        (-a|--arguments)      v=$words[++i] ;;
+        (--arguments=*)       v=${w#*=} ;;
+        (-n|--condition)      cond=$words[++i] ;;
+        (--condition=*)       cond=${w#*=} ;;
+        (-r|--require-parameter) r=1 ;;
+        (-x|--exclusive)      x=1 ;;
+        (-f|--no-files)       f=1 ;;
+        (-F|--force-files)    F=1 ;;
+        (-e|--erase)          c= ; break ;;
+        (-[a-zA-Z][a-zA-Z]##)   # combined short flags, e.g. -xa 'values'
+          for (( j = 2; j <= $#w; j++ )); do
+            ch=$w[j]
+            case $ch in
+              (r) r=1 ;; (x) x=1 ;; (f) f=1 ;; (F) F=1 ;;
+              ([csldaon])
+                val=$w[j+1,-1]
+                [[ -n $val ]] || val=$words[++i]
+                case $ch in
+                  (c) c=$val ;; (s|o) names+=( -$val ) ;; (l) names+=( --$val ) ;;
+                  (d) desc=$val ;; (a) v=$val ;; (n) cond=$val ;;
+                esac
+                break ;;
+            esac
+          done ;;
+      esac
+    done
+    [[ $c == $name ]] || continue
+    # Values computed by fish code are unknown here
+    [[ $v == *[\(\$]* ]] && v=
+    vals=( ${${(z)v}%%$'\t'*} )
+    vals=( ${(Q)vals} )
+    # Which subcommand the line is for
+    subsof=()
+    if [[ $cond == (#b)(*)__fish_seen_subcommand_from[[:space:]]##([^\;\&\|\)]##)* \
+          && $match[1] != *not[[:space:]]# ]]; then
+      subsof=( ${=match[2]} )
+    elif [[ $cond == (#b)*__fish_[[:alnum:]_]#using_(sub|)command[[:space:]]##([^\;\&\|\)[:space:]]##)* ]]; then
+      subsof=( $match[2] )
+    fi
+    if [[ -n $sub ]]; then
+      (( $#subsof == 0 && $#names )) && [[ $cond != *__fish_use_subcommand* ]] || (( ${subsof[(Ie)$sub]} )) || continue
+    else
+      (( $#subsof == 0 )) || continue
+    fi
+    desc=${desc//$'\n'/ }
+    if (( ! $#names )); then
+      # Values without an option: subcommand names
+      (( $#vals )) || continue
+      for w in $vals; do
+        [[ $w == [[:alnum:]][[:alnum:]_.:-]# && $w != $sub ]] && cmds+=( "  $w${desc:+   $desc}" )
+      done
+      continue
+    fi
+    longs=( ${(M)names:#--*} ); long=$longs[1]
+    if (( $#vals )); then
+      arg="{${(j:|:)vals}}"
+    elif (( r || x )); then
+      (( F || ( ! f && ! x ) )) && arg=FILE || arg=VALUE
+    else
+      arg=
+    fi
+    w=
+    if [[ -n $long ]]; then
+      w="$long${arg:+=$arg}"
+      for c in ${names:#$long}; do w+=", $c${arg:+ $arg}"; done
+    else
+      for c in $names; do w+="${w:+, }$c${arg:+ $arg}"; done
+    fi
+    opts+=( "  $w${desc:+   $desc}" )
+  done
+  text=${(F)opts}
+  (( $#cmds )) && text+=$'\n\nCommands:\n'${(F)${(u)cmds}}
+  _zhc_fish_cache[$key]=$text
+  REPLY=$text
+  [[ -n $REPLY ]]
+}
+
+# REPLY = what can be read without running the program: its man page, else
+# its fish completion file. _zhc_static_src says which.
+typeset -g _zhc_static_src
+_zhc_static() {
+  local ctx=":zhc:cmd:${1:t}"
+  _zhc_man_mode $ctx
+  if [[ $REPLY != no ]] && _zhc_man "$@"; then
+    _zhc_static_src="man page ${1:t}${argv[2]:+-${(j:-:)argv[2,-1]}}"
+    return 0
+  fi
+  if zstyle -T $ctx fish && _zhc_fish "$@"; then
+    _zhc_fish_file ${1:t}; _zhc_static_src="fish completion $REPLY"
+    _zhc_fish "$@"
+    return 0
+  fi
+  REPLY=; return 1
 }
 
 # reply = command prefix that runs a program read-only and without network:
@@ -427,13 +598,15 @@ _zhc_explain() {
   fi
 
   _zhc_man_mode $ctx; mm=$REPLY
-  if [[ $mm != no ]] && _zhc_man ${~cmd} $subs; then
-    opts=( ${(u)${(M)${=${(M)${(f)REPLY}:#[[:space:]]#-*}}:#-[[:alnum:]-]*}%%[=,\[]*} )
-    print -r -- "man page:    ${cmd:t}${subs:+-${(j:-:)subs}} ($#opts options: ${(j:, :)opts[1,8]}${opts[9]:+, ...})"
-    print -r -- "result:      options from the man page; nothing is run (man $mm)"
-    _zhc_posaction "$REPLY"
-    [[ -n $REPLY ]] && print -r -- "arguments:   $REPLY (from the SYNOPSIS)"
-    _zhc_man ${~cmd} $subs; _zhc_commands "$REPLY"
+  if _zhc_static ${~cmd} $subs; then
+    local text=$REPLY
+    opts=( ${(u)${(M)${=${(M)${(f)text}:#[[:space:]]#-*}}:#-[[:alnum:]-]*}%%[=,\[]*} )
+    print -r -- "source:      $_zhc_static_src ($#opts options: ${(j:, :)opts[1,8]}${opts[9]:+, ...})"
+    [[ $_zhc_static_src == man* ]] && v="man page" || v="fish completion file"
+    print -r -- "result:      options from the $v; nothing is run"
+    _zhc_posaction "$text"
+    [[ -n $REPLY ]] && print -r -- "arguments:   $REPLY (from the SYNOPSIS or Usage line)"
+    _zhc_commands "$text"
     (( ! $#subs && ${_zhc_names[(I)completions#]} )) \
       && print -r -- "tip:         it can print its own zsh completion: zhc install-completion ${cmd:t}"
     return
@@ -443,6 +616,7 @@ _zhc_explain() {
   else
     print -r -- "man page:    none for ${cmd:t}${subs:+-${(j:-:)subs}}"
   fi
+  zstyle -T $ctx fish && print -r -- "fish:        no usable completion file for ${cmd:t}"
   if [[ $mm == only ]]; then
     print -r -- "result:      nothing; man only (the default) never runs a program."
     print -r -- "             To read its --help: zstyle '$ctx' man yes"
@@ -647,6 +821,97 @@ _zhc_args() {
   return ret
 }
 
+# reply = the words in quotes in $1: 'a', "a", `a`, ‘a’ or “a”
+_zhc_quoted() {
+  local s=${${1//(‘|’)/\'}//(“|”)/\"}
+  reply=()
+  while [[ $s =~ "[\"'\`]([[:alnum:]_.+-]+)[\"'\`]" ]]; do
+    reply+=( $match[1] ); s=${s[MEND+1,-1]}
+  done
+  reply=( ${(u)reply} )
+}
+
+# reply = the values an option takes, from its description ($1, e.g.
+# "one of: json, yaml" or "possible values are 'a', 'b'") or from a sentence
+# anywhere in the help text $3 about its value name $2 ("WHEN is 'always',
+# 'never', or 'auto'"; "The WHEN argument defaults to 'always' and can also
+# be 'auto' or 'never'"). At least two are needed.
+_zhc_prose_values() {
+  setopt localoptions extendedglob
+  local seg s w
+  local -a list
+  reply=()
+  local -a lines
+  local -i i
+  if [[ $1 =~ '(one of|possible values|valid values|allowed values|valid options|accepted values|can be|may be|must be|either)[: ]*([^.;)]*)' ]]; then
+    seg=$match[2]
+    _zhc_quoted "$seg"; (( $#reply >= 2 )) && return 0
+    # unquoted: "one of: json, yaml, text" / "a|b|c"
+    list=( ${(s:,:)${${seg//[[:space:]]or[[:space:]]/,}//|/,}} )
+    list=( ${list//[[:space:]]/} )
+    if (( $#list >= 2 )) && [[ -z ${list:#[a-z0-9][a-z0-9_.+-]#} ]]; then
+      reply=( $list ); return 0
+    fi
+    reply=()
+  fi
+  # "...: none (-U), size (-S), time (-t)" (a list of at least three words
+  # after a colon in the description; parentheses are dropped)
+  if [[ $1 == *:\ * ]]; then
+    list=( ${(s:,:)${${1#*: }//\([^\)]#\)/}} )
+    list=( ${list##[[:space:]]#} ); list=( ${list%%[[:space:]]#} )
+    seg=
+    for w in $list; do
+      [[ $w == [a-z][a-z0-9_.+-]# ]] || { [[ $w == (#b)([a-z][a-z0-9_.+-]#)[[:space:]]* ]] && reply+=( $match[1] ); break }
+      reply+=( $w )
+    done
+    (( $#reply >= 3 )) && return 0
+    reply=()
+  fi
+  [[ $2 == [A-Z][A-Z0-9_-][A-Z0-9_-]## ]] || return 1
+  # Names that don't stand for a list of words aren't searched for
+  [[ $2 == (*FILE*|*DIR*|*PATH*|NUM*|NUMBER|COUNT|SIZE|BYTES|SECONDS|SECS|MS|INT|INTEGER|PATTERN*|REGEX*|STRING|TEXT|NAME|HOST*|PORT|URL|USER*|KEY*|VALUE|ARG*|EXPR*) ]] && return 1
+  # The text is searched once per name (zhc_prose_memo, from _zhc_options)
+  if (( ${+zhc_prose_memo} && ${+zhc_prose_memo[$2]} )); then
+    reply=( ${=zhc_prose_memo[$2]} )
+    (( $#reply ))
+    return
+  fi
+  _zhc_prose_search "$2" "$3"
+  (( ${+zhc_prose_memo} )) && zhc_prose_memo[$2]="$reply"
+  (( $#reply ))
+}
+
+# reply = values for the value name $1 from sentences in the text $2
+_zhc_prose_search() {
+  setopt localoptions extendedglob
+  local s seg
+  local -a lines
+  local -i i
+  reply=()
+  [[ $2 == *[^A-Za-z0-9_]$1[^A-Za-z0-9_]* ]] || return 1
+  # "FORMAT is one of the following:" and a table of values below it
+  lines=( "${(@f)2}" )
+  for (( i = 1; i <= $#lines; i++ )); do
+    [[ $lines[i] == [[:space:]]#$1' '(is|can be|must be)' one of'*: ]] || continue
+    for (( i++; i <= $#lines; i++ )); do
+      [[ $lines[i] == (#b)[[:space:]]##([a-z0-9][a-z0-9_.+-]#)([[:space:]][[:space:]]*|) ]] || break
+      reply+=( $match[1] )
+    done
+    (( $#reply >= 2 )) && return 0
+    reply=()
+  done
+  # "WHEN is 'always', 'never', or 'auto'" anywhere in the text
+  # (sentence by sentence with zsh patterns: a regex with "[^.;]{0,200}"
+  # takes seconds on a long text with glibc)
+  for s in "${(@s:.:)${2//;/.}}"; do
+    [[ $s == *$1* && " $s" == (#b)(*[^A-Za-z0-9_])$1([^A-Za-z0-9_]*|) ]] || continue
+    seg=${match[2][1,200]}
+    _zhc_quoted "$seg"; (( $#reply >= 2 )) && return 0
+  done
+  reply=()
+  return 1
+}
+
 # REPLY = completion function for the non-option arguments, from the
 # placeholders in a man page's SYNOPSIS or a help text's "Usage:" line:
 # DIR -> directories, FILE/PATH/SOURCE/DEST -> files, HOST -> hosts,
@@ -703,12 +968,12 @@ _zhc_posaction() {
 # once per Tab). Uses _zhc_options' locals: cmd path_cmd ctx trust noask zhc_ok
 _zhc_text() {
   _zhc_man_mode $ctx; local mm=$REPLY
-  [[ $mm == no ]] || { _zhc_man $path_cmd "$@" && return 0 }
+  _zhc_static $path_cmd "$@" && return 0
   if [[ $mm == only ]]; then
     # Say why nothing is suggested, once per Tab and only for option words
     if (( ! noask && ! zhc_hint )); then
       zhc_hint=1
-      _message -r "zsh-help-complete: no man page for $cmd${@:+ $*} (to read its --help: zstyle ':zhc:cmd:${cmd:t}' man yes; see zhc explain)"
+      _message -r "zsh-help-complete: no man page or fish completion for $cmd${@:+ $*} (to read its --help: zstyle ':zhc:cmd:${cmd:t}' man yes; see zhc explain)"
     fi
     return 1
   fi
@@ -777,7 +1042,7 @@ _zhc_options() {
       # Without full trust, or with "man only", it needs its own man page
       _zhc_man_mode $ctx
       [[ $trust == full && $REPLY != only ]] \
-        || { [[ $REPLY != no ]] && _zhc_man $path_cmd $subs $w } || break
+        || _zhc_static $path_cmd $subs $w || break
       subs+=( $w )
       # A denylist entry may name a subcommand: 'mytool deploy'
       (( ${deny[(Ie)${cmd:t} ${(j: :)subs}]} == 0 )) || return 1
@@ -805,7 +1070,7 @@ _zhc_options() {
   REPLY=$text
   # One entry per option: its line plus the indented lines after it (the
   # description, where the choices may be)
-  local -a ents vals
+  local -a ents vals sargs
   local cur
   for l in "${(@f)REPLY}"; do
     if [[ $l == [[:space:]]#-* ]]; then
@@ -817,20 +1082,52 @@ _zhc_options() {
     fi
   done
   [[ -n $cur ]] && ents+=( "$cur" )
+  # For each option that takes a value: its values, from the help format
+  # (argparse {a,b}, clap, commander) or the description ("WHEN is
+  # 'always', 'never', or 'auto'"). Long options get a pattern after "--"
+  # (vargs); short ones ("-e ENV") a spec of their own (sargs), as
+  # _arguments' "--" reads only whether long options take values.
+  local optpart arg sh d act
+  local -A zhc_prose_memo
   for l in $ents; do
-    [[ $l =~ '(--[[:alnum:]][[:alnum:]_-]*)=' ]] || continue   # takes a value
-    o=$match[1]
-    if [[ $l =~ '=\{([^}]*)\}' ]]; then                      # argparse {a,b}
-      vals=( ${(s:|:)${match[1]//[[:space:]]/}} )
+    optpart=${${l##[[:space:]]#}%%[[:space:]][[:space:]]*}
+    o= arg= sh= vals=()
+    if [[ $optpart =~ '(--[[:alnum:]][[:alnum:]_-]*)\[?=(\{[^}]*\}|<[^>]+>|[^][:space:],]+)' ]]; then
+      o=$match[1] arg=$match[2]
+    fi
+    if [[ $optpart =~ '(^|[[:space:],])-([[:alnum:]]) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*)([[:space:],]|$)' ]]; then
+      sh=$match[2]; [[ -n $arg ]] || arg=$match[3]
+    elif [[ -n $o && $optpart != *--*\[=* \
+          && $optpart =~ '(^|[[:space:],])-([[:alnum:]]),[[:space:]]*--' ]]; then
+      # "-b, --bind ADDRESS": the short option takes the same value (GNU,
+      # new argparse, cobra, clap), unless it is optional ("--color[=WHEN]")
+      sh=$match[2]
+    fi
+    [[ -n $o || -n $sh ]] || continue
+    if [[ $arg =~ '^\{([^}]*)\}$' ]]; then                   # argparse {a,b}
+      vals=( ${(s:|:)${${match[1]//,/|}//[[:space:]]/}} )
     elif [[ $l =~ '\[possible values: ([^]]*)\]' ]]; then    # clap
       vals=( ${(s:,:)${match[1]//[[:space:]]/}} )
     elif [[ $l =~ '\(choices: ([^)]*)\)' ]]; then            # commander
       v=${match[1]%%default:*}
       vals=( ${(Q)${(z)${v//,/ }}} )
     else
-      continue
+      _zhc_prose_values "$l" "${${arg#<}%>}" "$text"; vals=( $reply )
     fi
-    (( $#vals )) && vargs+=( "$o=*:${o#--}:(${(j: :)${(@q)vals}})" )
+    if (( $#vals )); then
+      act="(${(j: :)${(@q)vals}})"
+      [[ -n $o ]] && vargs+=( "$o(|\\[)=*:${o#--}:$act" )
+    elif [[ $arg == (#i)*dir* ]]; then act='_files -/'
+    elif [[ $arg == (#i)*(file|path)* ]]; then act=_files
+    else act=' '
+    fi
+    if [[ -n $sh ]]; then
+      d=${${l##[[:space:]]#}#$optpart}
+      d=${${d##[[:space:]]#}//\\/}
+      d=${${${d//\[/(}//\]/)}//:/-}
+      [[ $arg == \{* ]] && arg=value
+      sargs+=( "-${sh}[$d]:${(L)${${arg#<}%>}}:$act" )
+    fi
   done
 
   # Complete as if "cmd sub" were the command: _call_program evals the help
@@ -846,7 +1143,7 @@ _zhc_options() {
   # "pattern:descr:action" would give every option a mandatory argument.
   # After "--": values of options with listed choices, then directories and
   # files for options whose value is named like DIR, FILE or PATH.
-  _arguments -s '*:arg:_zhc_args' -- "${iargs[@]}" "${vargs[@]}" \
+  _arguments -s '*:arg:_zhc_args' "${sargs[@]}" -- "${iargs[@]}" "${vargs[@]}" \
     '*=*(DIR|dir)*:directory:_files -/' '*=*(FILE|file|PATH|path)*:file:_files'
   ret=$?
   if (( $#subs )); then
@@ -903,6 +1200,29 @@ zstyle ':completion:*:*:*:options' command '-_zhc_run'
 
 compdef _zhc_default -default-
 _zhc_load_completions
+
+# Reading a man page takes a moment the first time. As soon as a command
+# without a completion of its own has been typed (and a space after it),
+# its man page is read in the background and kept in the cache, so the
+# first Tab finds it there. Only the man page is read; nothing is run.
+typeset -gA _zhc_prefetched
+_zhc_prefetch() {
+  setopt localoptions extendedglob
+  [[ $BUFFER == (#b)[[:space:]]#([^[:space:]]##)[[:space:]]* ]] || return 0
+  local cmd=$match[1] ctx=":zhc:cmd:${match[1]:t}" v
+  (( ${+_zhc_prefetched[$cmd]} )) && return 0
+  _zhc_prefetched[$cmd]=1
+  [[ $cmd != */* ]] && (( $+commands[$cmd] )) || return 0
+  [[ -z ${_comps[$cmd]} || ${_comps[$cmd]} == _zhc_default ]] || return 0
+  zstyle -s $ctx enabled v || v=yes
+  [[ $v == (yes|true|on|1) ]] && zstyle -T $ctx prefetch && zstyle -T $ctx cache || return 0
+  _zhc_man_mode $ctx; [[ $REPLY != no ]] || return 0
+  ( _zhc_man $cmd ) </dev/null >/dev/null 2>&1 &!
+}
+if [[ -o interactive ]]; then
+  autoload -Uz add-zle-hook-widget
+  add-zle-hook-widget line-pre-redraw _zhc_prefetch 2>/dev/null
+fi
 
 # Insert _zhc_fallback right after _complete in the completer list (the
 # default list is "_complete _ignored"). A completer style set after this

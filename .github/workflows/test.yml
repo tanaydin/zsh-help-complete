@@ -66,7 +66,7 @@ jobs:
             install: pacman -Syu --noconfirm zsh man-db python util-linux bubblewrap
           - name: opensuse
             image: opensuse/tumbleweed
-            install: zypper -n install zsh man python3 util-linux findutils gzip bubblewrap
+            install: zypper -n install zsh man groff python3 util-linux findutils gzip bubblewrap
           - name: alpine (busybox, mandoc)
             image: alpine:latest
             install: apk add zsh mandoc python3 util-linux bubblewrap
