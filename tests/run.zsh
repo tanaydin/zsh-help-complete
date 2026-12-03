@@ -179,7 +179,7 @@ pass=0 fail=0
 complete_line() {
   zpty z "env -i HOME=$tmp PATH=$tmp/bin:/usr/bin:/bin TERM=${zterm:-dumb} zsh -f -i"
   zpty -w z "PS1='> '; cd $tmp/files; autoload -U compinit; compinit -u -d $tmp/zcd"
-  (( $1 )) && zpty -w z "source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' denylist fakedanger; zstyle ':zhc:*' ask no"
+  (( $1 )) && zpty -w z "source $root/zsh-help-complete.plugin.zsh; zstyle ':zhc:*' denylist fakedanger; zstyle ':zhc:*' ask no; zstyle ':zhc:*' man yes"
   (( $1 )) || zpty -w z "compdef _gnu_generic fakebroken"
   [[ -n $4 ]] && zpty -w z "$4"
   zpty -w z "print SETUP_DONE"
@@ -332,6 +332,9 @@ if MANPATH=$tmp/man man 1 fakeman 2>/dev/null | grep -q from; then
   check "man: subcommand names from the COMMANDS section, without asking" $(( ! $? ))
   complete_line 1 'fakeman --level 1 --fr' 6 "$man"
   check "man: an option's value in the man page (--level LEVEL) is skipped" $(( ${out[(I)*fakeman --level 1 --from-man*]} ))
+  complete_line 1 'fakeman sub --' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man"
+  [[ ! -e $tmp/RAN_MAN && ${out[(I)*fakeman sub --sub-opt*]} -gt 0 ]]
+  check "default (man only): man pages work (also for subcommands)" $(( ! $? ))
   zterm=
   complete_line 1 'fakeman --from' 6 "export MANPATH=$tmp/man; zstyle ':zhc:*' man no"
   [[ -e $tmp/RAN_MAN && ${out[(I)*fakeman --from-help*]} -gt 0 ]]
@@ -396,6 +399,9 @@ complete_line 1 'fakecount --cou'
 check "new shell reads options from the file, command not run again" $(( $(runs) == first && ${out[(I)*fakecount --counted*]} ))
 complete_line 1 'fakecount --cou' 6 "zstyle ':zhc:*' cache no"
 check "cache no: command is run again" $(( $(runs) > first && ${out[(I)*fakecount --counted*]} ))
+n=$(runs)
+complete_line 1 'fakecount --cou' 6 "zstyle ':zhc:*' cache no; zstyle -d ':zhc:*' man"
+check "default (man only): a command without a man page is never run" $(( $(runs) == n && ! ${out[(I)*fakecount --counted*]} ))
 
 complete_line 1 'fakebroken file_'
 check "non-option word falls back to file completion" $(( ${out[(I)*file_one.txt*]} ))

@@ -4,17 +4,24 @@
 
 Tab completion of options for **every** command that has no completion
 definition of its own. Pressing Tab on a word starting with `-` reads the
-command's help output and suggests its options; if there are no
+command's man page and suggests its options; if there are no
 suggestions, zsh falls back to its normal behavior (file/directory completion).
 
-> [!WARNING]
-> **When a command has no man page, this plugin runs the command to read its
-> options** (`tool --help`, `tool sub --help`). `--help` is a convention, not a
+> [!NOTE]
+> **By default only man pages are read: no program is ever run.** Commands
+> without a man page (your own scripts, many newer CLIs) are completed only
+> after you opt in with
+>
+> ```sh
+> zstyle ':zhc:*' man yes
+> ```
+>
+> Then a command without a man page is run to read its options
+> (`tool --help`, `tool sub --help`). `--help` is a convention, not a
 > guarantee: a program that doesn't handle it may do its normal job instead.
-> By default the plugin **asks you before running any program for the first
-> time**, and again if the program changed since you allowed it. Commands with
-> a man page are never run: the man page is read instead. Read
-> [Safety](#safety) before turning the question off.
+> The plugin **asks you before running any program for the first time**, and
+> again if the program changed since you allowed it. Read [Safety](#safety)
+> before turning that on.
 
 ![Demo: Tab completes a Python script's subcommands, options and option values, and mv --backup](assets/demo.gif)
 
@@ -25,9 +32,10 @@ $ ./script.py --verb<Tab>
 $ ./script.py --verbose
 ```
 
-Works for commands in `PATH`, for executables given by path (`./script.py`)
-and through aliases, and for subcommands: `tool sub --<Tab>` reads
-`tool sub --help`.
+Works for commands in `PATH` and through aliases, and for subcommands:
+`git commit --<Tab>` reads the `git-commit` man page. With `man yes`, also
+for commands without a man page and for executables given by path
+(`./script.py`): `tool sub --<Tab>` reads `tool sub --help`.
 
 ```
 $ claude mcp add --tra<Tab>
@@ -45,6 +53,10 @@ production  staging
 ```
 
 ## Safety
+
+With the default settings nothing is run: options come only from man pages.
+This section is about `zstyle ':zhc:*' man yes`, which lets the plugin run
+commands that have no man page.
 
 ### What can go wrong
 
@@ -64,13 +76,13 @@ production  staging
 
 ### What the plugin does about it
 
-- **It reads the man page first.** If the command has a man page (section 1
-  or 8), its options, subcommands and values are read from there, and the
-  program isn't run at all, so there's no question either. A subcommand's
-  own man page is used too (`git commit` -> `git-commit`). Only commands
-  without a man page (your own scripts, many newer CLIs) need their help
-  run. A man page can describe a different version than the one installed;
-  `zstyle ':zhc:*' man no` uses the help output instead.
+- **It reads only man pages unless you opt in (default).** With the default
+  `man only`, options, subcommands and values come from the man page
+  (section 1 or 8) and no program is run. A subcommand's own man page is
+  used too (`git commit` -> `git-commit`). With `man yes` the man page is
+  still read first and only commands without one have their help run. A man
+  page can describe a different version than the one installed;
+  `zstyle ':zhc:*' man no` always uses the help output instead.
 - **It asks first (default).** The first time a program would be run, the
   plugin asks below the command line:
 
@@ -194,8 +206,8 @@ Options that take a value are recognized in the forms `--tag TAG`,
 
 Commands with their own `_foo` completion (git, docker, ...) keep it. Only
 when that completion finds nothing for a word starting with `-` does the
-plugin step in and read the options from the help output (asking first, as
-always). For example, zsh 5.9's `_mv` declares `--backup=` as taking a
+plugin step in and read the options from the man page (or, with `man yes`,
+from the help output, asking first). For example, zsh 5.9's `_mv` declares `--backup=` as taking a
 separate argument, so `mv --backup --<Tab>` normally suggests nothing; with
 this plugin it lists mv's options. This works through a `_zhc_fallback`
 completer that the plugin inserts after `_complete` in the `completer` style.
@@ -236,10 +248,11 @@ The context is `:zhc:cmd:<command name>`: `:zhc:*` applies to every command,
 `:zhc:cmd:mytool` to one.
 
 ```zsh
+zstyle ':zhc:*' man yes                         # also run --help of commands without a man page (default: only, never run)
 zstyle ':zhc:*' ask no                          # don't ask before the first run (see Safety)
 zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions  # (default)
 zstyle ':zhc:*' script-check no                 # run scripts even without signs of --help handling
-zstyle ':zhc:*' man no                          # don't read man pages; always use the help output
+zstyle ':zhc:*' man no                          # don't read man pages; always run --help
 zstyle ':zhc:*' sandbox yes                     # run help read-only, without network
 zstyle ':zhc:*' help-options --help             # help flags to try (default: only --help)
 zstyle ':zhc:cmd:mytool' help-options --help -hh  # also try -hh for mytool
@@ -257,6 +270,9 @@ zstyle ':zhc:*' enabled no                      # disable
 
 With several help flags, each is tried in turn and the output with the most
 option lines wins. If one times out, the remaining flags are skipped.
+
+Apart from `man`, `subcommands`, `fallback`, `ignore` and `enabled`, these
+settings matter only when commands are run (`man yes` or `man no`).
 
 The help output is kept in files under `~/.cache/zsh-help-complete`
 (`$XDG_CACHE_HOME` is respected), so each command is run only once, not once

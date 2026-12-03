@@ -1,7 +1,8 @@
 # zsh-help-complete
 # For every command that has no completion definition of its own, pressing Tab
-# on a word starting with `-` reads the command's `--help` output and suggests
-# its options. If nothing is suggested, it falls back to zsh's normal
+# on a word starting with `-` reads the command's man page and suggests its
+# options. By default no program is ever run; with "man yes", commands
+# without a man page are run with --help (after asking) instead. If nothing is suggested, it falls back to zsh's normal
 # completion (_default: files, directories...).
 #
 # Commands may be in PATH or given as a path to an executable (./script.py).
@@ -21,7 +22,8 @@
 #   zstyle ':zhc:*' fallback no               # don't step in when a command's own completion finds nothing
 #   zstyle ':zhc:*' cache no                  # don't keep parsed help output in files
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
-#   zstyle ':zhc:*' man no                    # don't read man pages (they are read first: no program is run)
+#   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
+#   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' sandbox yes               # run help read-only, without network (bwrap / sandbox-exec)
 #   zstyle ':zhc:*' ask no                    # don't ask before running a program the first time
 #   zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions   # where answers are kept (default)
@@ -77,7 +79,9 @@ _zhc_help() {
   [[ $argv[-1] == --help ]] || helps=( $argv[-1] )
   argv[-1]=()
 
-  zstyle -T $ctx man && _zhc_man "$@" && return 0
+  _zhc_man_mode $ctx; local mm=$REPLY
+  [[ $mm == no ]] || { _zhc_man "$@" && return 0 }
+  [[ $mm == only ]] && { REPLY=; return 1 }
 
   _zhc_resolve $1; h=$REPLY
   _zhc_stamp $h
@@ -141,6 +145,18 @@ _zhc_clean() {
     -e '/(^|[[:space:],])--?[[:alnum:]][[:alnum:]_-]*\[[^=]/d' \
     -e 's/(^|[[:space:],])(--[[:alnum:]][[:alnum:]_-]*) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*|[a-z][a-zA-Z0-9]*)([[:space:]][[:space:]]|,|$)/\1\2=\3\4/' \
     -e ':a' -e 's/(--[[:alnum:]][[:alnum:]_-]*=\{[^},]*),/\1|/' -e 'ta')
+}
+
+# REPLY = how man pages are used for zstyle context $1: only (the default:
+# never run a program), yes (man page first, then the help output) or no
+_zhc_man_mode() {
+  local m
+  zstyle -s $1 man m || m=only
+  case $m in
+    (no|false|off|0) REPLY=no ;;
+    (yes|true|on|1) REPLY=yes ;;
+    (*) REPLY=only ;;
+  esac
 }
 
 # REPLY = the man page of a command, or of "cmd-sub" for its subcommand
@@ -389,7 +405,9 @@ _zhc_args() {
 # so only then the script check, the sandbox and the question apply (at most
 # once per Tab). Uses _zhc_options' locals: cmd path_cmd ctx trust noask zhc_ok
 _zhc_text() {
-  zstyle -T $ctx man && _zhc_man $path_cmd "$@" && return 0
+  _zhc_man_mode $ctx; local mm=$REPLY
+  [[ $mm == no ]] || { _zhc_man $path_cmd "$@" && return 0 }
+  [[ $mm == only ]] && return 1
   if (( zhc_ok == 0 )); then
     zhc_ok=-1
     if [[ $trust == none ]]; then
@@ -451,7 +469,10 @@ _zhc_options() {
       _zhc_text $subs || return 1
       _zhc_commands "$REPLY"
       (( ${_zhc_names[(Ie)$w]} )) || break
-      [[ $trust == full ]] || { zstyle -T $ctx man && _zhc_man $path_cmd $subs $w } || break
+      # Without full trust, or with "man only", it needs its own man page
+      _zhc_man_mode $ctx
+      [[ $trust == full && $REPLY != only ]] \
+        || { [[ $REPLY != no ]] && _zhc_man $path_cmd $subs $w } || break
       subs+=( $w )
       # A denylist entry may name a subcommand: 'mytool deploy'
       (( ${deny[(Ie)${cmd:t} ${(j: :)subs}]} == 0 )) || return 1
