@@ -685,14 +685,19 @@ kurar
 X
 if (( mantests )); then
   trl=
-  for l in tr_TR.UTF-8 tr_TR.utf8; do
+  # (a UTF-8 locale is needed for "SÖZDİZİMİ"; Turkish if there is one)
+  for l in tr_TR.UTF-8 tr_TR.utf8 C.UTF-8 C.utf8 en_US.UTF-8; do
     [[ $(LC_ALL=$l locale charmap 2>/dev/null) == UTF-8 ]] && { trl=$l; break }
   done
   complete_line 1 'faketr ' 6 "export MANPATH=$tmp/man${trl:+ LANG=$trl}; zstyle -d ':zhc:*' man"
   check "translated man page: KOMUTLAR lists subcommands" $(( ${out[(I)*kur*kurar*]} ))
   complete_line 1 'faketr --ayrinti a' 6 "export MANPATH=$tmp/man${trl:+ LANG=$trl}; zstyle -d ':zhc:*' man"
-  [[ ! -e $tmp/RAN_TR ]] && (( ${out[(I)*adir*]} && ! ${out[(I)*adfile*]} ))
-  check "translated man page: SÖZDİZİMİ names a DIR${trl:+ (in $trl)}" $(( ! $? ))
+  if [[ -n $trl ]]; then
+    [[ ! -e $tmp/RAN_TR ]] && (( ${out[(I)*adir*]} && ! ${out[(I)*adfile*]} ))
+    check "translated man page: SÖZDİZİMİ names a DIR (in $trl)" $(( ! $? ))
+  else
+    print "skip - translated man page SYNOPSIS (no UTF-8 locale)"
+  fi
 fi
 
 out=$(zcmd "zhc doctor")
