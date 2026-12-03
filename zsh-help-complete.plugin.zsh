@@ -239,9 +239,11 @@ _zhc_man() {
       text=${text//(‐|‑|−)/-}             # typographic hyphens -> "-"
       # A ".TP" tag as wide as its column ("--fast"): the description follows
       # after one space; give it two, so it isn't taken for a value. Only
-      # when several words follow ("--size N" is a tag with its value).
+      # when words follow ("--size N", "-e PATTERNS, --regexp" are tags with
+      # values). The indentation differs (groff: 7, mandoc), so any up to 10
+      # (descriptions are further in).
       local -a mlines=( "${(@f)text}" )
-      mlines=( "${(@)mlines/(#b)(#s)(       )(-[^[:space:]](#c5))( [[:alpha:]][^[:space:]]# [^[:space:]])/$match[1]$match[2] $match[3]}" )
+      mlines=( "${(@)mlines/(#b)(#s)( (#c1,10))(-[^[:space:]](#c5))( [[:alpha:]][^[:upper:][:space:]][^[:space:]]# [^[:space:]])/$match[1]$match[2] $match[3]}" )
       text=${(F)mlines}
       _zhc_clean "$text"; text=$REPLY
       # (not in (( )): it would join the lines before matching)

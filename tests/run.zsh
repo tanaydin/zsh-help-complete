@@ -734,7 +734,9 @@ if (( mantests )); then
   out=$(zcmd "zhc generate --print fakecmds")
   print -r -- "$out" > $tmp/gen2.zsh; zsh -n $tmp/gen2.zsh; r=$?
   [[ $r == 0 && $out == *"(run)"* && $out == *"'--fast[do it quickly]'"* && $out == *"'status:show state'"* && ! -e $tmp/RAN_CMDS ]]
-  check "generate: subcommands with their own man page get their options" $(( ! $? ))
+  r=$?
+  check "generate: subcommands with their own man page get their options" $(( ! r ))
+  (( r )) && { print "--- man 1 fakecmds-run here:"; MANPATH=$tmp/man man 1 fakecmds-run 2>&1 | cat -A | head -15; print --- }
 fi
 
 # Values and arguments named HOST, USER, PORT ...; arguments by position
