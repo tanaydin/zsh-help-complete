@@ -106,10 +106,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      # (the exit status says whether the test shell was killed by a signal:
+      # 128 + the signal number)
       TESTS: |
         PATH=$PATH:/usr/local/bin:/usr/pkg/bin
         zsh --version
-        zsh -f tests/run.zsh
+        ZHC_TRACE=1 zsh -f tests/run.zsh; s=$?
+        echo "tests/run.zsh exited with status $s"
+        exit $s
     steps:
       - uses: actions/checkout@v4
 

@@ -243,6 +243,8 @@ pass=0 fail=0
 # until the output goes quiet instead.)
 zmodload zsh/datetime
 complete_line() {
+  # ZHC_TRACE=1: say which line is being completed (to find where a run stops)
+  [[ -n $ZHC_TRACE ]] && print -u2 "trace: $2"
   # A slow VM (NetBSD in CI) can run out of pseudo terminals for a while,
   # until those of the shells just closed are freed: wait for one
   local -i try
