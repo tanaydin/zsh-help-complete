@@ -5,9 +5,6 @@ All notable changes, newest first. The same notes are on the
 
 ## Unreleased
 
-### Tests
-- CI on more systems: ARM64 Linux and Intel macOS, Debian oldstable, Rocky Linux 9, Amazon Linux 2023, Void Linux, and (experimental) Solaris and OmniOS.
-
 ### Changed
 - **The shell histories are read again when they change** (looked at once a minute at most), so what you typed since the shell started counts too.
 
@@ -19,6 +16,7 @@ All notable changes, newest first. The same notes are on the
 
 ### Fixed
 - `zhc` alone printed "shift count must be <= $#" instead of its usage.
+- On Solaris and illumos no help text was read: `sed -E` isn't in their `/usr/bin/sed`; GNU sed (`/usr/gnu/bin/sed` or `gsed`) is used there.
 - A test that failed now and then on DragonFly BSD, where the line is redrawn after completing it.
 
 ## 0.12.0 (2026-12-04)

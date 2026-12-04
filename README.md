@@ -592,11 +592,10 @@ names, `--X`/`--no-X`, "cannot be used with"), tldr pages (both names of
 variables from a man page's ENVIRONMENT section, a hanging `--help`, the
 denylist, and the fallback to file completion.
 
-CI runs them on Ubuntu (x86_64 and ARM64) and macOS (ARM and Intel); in
-containers on Debian (stable and oldstable), Ubuntu 22.04 (zsh 5.8), Fedora,
-Rocky Linux 9, Amazon Linux 2023, Arch, Void, openSUSE Tumbleweed and Alpine
-(busybox, mandoc); in VMs on FreeBSD, OpenBSD, NetBSD and DragonFly BSD; and,
-experimentally, on Solaris, OmniOS (illumos) and Windows under MSYS2.
+CI runs them on Ubuntu and macOS; in containers on Debian, Ubuntu 22.04
+(zsh 5.8), Fedora, Arch, openSUSE Tumbleweed and Alpine (busybox, mandoc); in
+VMs on FreeBSD, OpenBSD, NetBSD and DragonFly BSD; and, experimentally, on
+Windows under MSYS2.
 
 ## Changelog
 
