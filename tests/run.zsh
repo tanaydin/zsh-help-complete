@@ -813,6 +813,9 @@ check "fixes: conflicts turned off with zhc doctor stay off in new shells; zhc f
 mkdir -p $tmp/.cache/zsh-help-complete; touch $tmp/.cache/zsh-help-complete/man%zzcached
 out=$(zcmd "zhc cache list")
 check "cache list: lists the cached commands" $(( ${#${(M)out:#*zzcached*}} ))
+out=$(zcmd "zhc; print rc=\$?")
+[[ $out == *"usage: zhc"* && $out == *"rc=2"* && $out != *"shift count"* ]]
+check "zhc alone: the usage, no error" $(( ! $? ))
 out=$(zcmd "zhc stats")
 [[ $out == *"cache:        $tmp/.cache/zsh-help-complete"* && $out == *"man pages:    "<1->* \
    && $out == *"size:         "<1->" KB"* && $out == *"answers:      "<->" allowed, "<->" denied"* && $out == *"this shell:"* ]]
@@ -824,11 +827,28 @@ mkdir -p $tmp/.local/share/fish
 print -rl -- '- cmd: fakeman --level 2' '  when: 1700000000' '- cmd: zzunknown' > $tmp/.local/share/fish/fish_history
 out=$(zcmd '_zhc_history_cmds; print -r -- "${(j: :)reply}"')
 check "history: commands of zsh, bash and fish histories, most used first" $(( ${#${(M)out:#fakeman fakeenv zzunknown}} ))
+# Read again when the files changed, looked at once a minute at most
+out=$(zcmd '_zhc_history_load; print -r -- "${+_zhc_hist_cmds[zznewcmd]}"
+  print -r -- ": 9:0;zznewcmd -x" >> $HOME/.zsh_history
+  _zhc_history_load; print -r -- "${+_zhc_hist_cmds[zznewcmd]}"
+  (( _zhc_hist_checked -= 60 )); _zhc_history_load; print -r -- "${+_zhc_hist_cmds[zznewcmd]}"')
+check "history: read again when it changed, but not within a minute" $(( ${#${(M)out:#0?0?1}} ))
 command rm -f $tmp/.cache/zsh-help-complete/man%fakeman* $tmp/RAN_MAN
 if (( mantests )); then
   out=$(zcmd "zhc warm 5")
   [[ $out == *"warm: "<1->" of the "<1->* && -e $tmp/.cache/zsh-help-complete/man%fakeman.specs && ! -e $tmp/RAN_MAN ]]
   check "warm: the man pages of the commands used most are read and parsed; nothing is run" $(( ! $? ))
+  # warm-on-start: before the first prompt, in the background, once a day
+  command rm -f $tmp/.cache/zsh-help-complete/man%fakeman* $tmp/.cache/zsh-help-complete/.warm
+  znotab=1 complete_line 1 'true' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man; zstyle ':zhc:' warm-on-start 5; add-zsh-hook precmd _zhc_warm_hook"
+  for i in {1..50}; do [[ -e $tmp/.cache/zsh-help-complete/man%fakeman.specs ]] && break; sleep 0.1; done
+  [[ -e $tmp/.cache/zsh-help-complete/man%fakeman.specs && -e $tmp/.cache/zsh-help-complete/.warm && ! -e $tmp/RAN_MAN ]]
+  check "warm-on-start: the commands used most are read in the background before the first prompt" $(( ! $? ))
+  command rm -f $tmp/.cache/zsh-help-complete/man%fakeman*(N)
+  znotab=1 complete_line 1 'true' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man; zstyle ':zhc:' warm-on-start 5; add-zsh-hook precmd _zhc_warm_hook"
+  sleep 1
+  g=( $tmp/.cache/zsh-help-complete/man%fakeman*(N) )
+  check "warm-on-start: not again the same day" $(( ! $#g ))
 fi
 out=$(zcmd "zhc cache clear")
 check "cache clear: removes the cache" $(( ! $(ls $tmp/.cache/zsh-help-complete 2>/dev/null | wc -l) ))
@@ -852,6 +872,14 @@ out=$(zcmd "zstyle ':zhc:*' man yes; zstyle ':zhc:*' ask no; zstyle ':zhc:*' san
 [[ $out == *--cache=*_files\ -/* && $out == *--max-filesize=*:size:\ * && $out != *--max-filesize=*_files* \
    && $out == *--note=*:text:\ * && $out != *--note=*_users* ]]
 check "value kinds: SIZE (Maximum file size) isn't a file, a later mention of a user isn't users" $(( ! $? ))
+# The values given to an option before (shell history) come first
+print -rl -- ': 1:0;fakekind --cache /opt/dl' ': 2:0;fakekind --cache /opt/dl' ': 3:0;fakekind --cache=/srv/x' > $tmp/.zsh_history
+complete_line 1 'fakekind --cache '
+i=${#${out%%/opt/dl*}} j=${#${out%%/srv/x*}}
+check "history values: --cache <Tab> offers /opt/dl (twice) then /srv/x" $(( ${out[(I)*/opt/dl*]} && ${out[(I)*/srv/x*]} && i < j ))
+complete_line 1 'fakekind --cache ' 6 "zstyle ':zhc:*' history-values no"
+check "history-values no: not offered" $(( ! ${out[(I)*/opt/dl*]} ))
+command rm -f $tmp/.zsh_history
 
 # Options that exclude each other: the names of one option, --X / --no-X,
 # and what a description says
@@ -878,6 +906,77 @@ complete_line 1 'fakeexcl --safe --fa'
 check "exclusions: 'cannot be used with --safe' works both ways" $(( ! ${out[(I)*fakeexcl --safe --fast*]} ))
 complete_line 1 'fakeexcl --fa'
 check "exclusions: without --safe, --fast completes" $(( ${out[(I)*fakeexcl --fast*]} ))
+# zstyle option-groups yes: the heading an option is under, in front of
+# its description
+cat > $tmp/bin/fakegrp <<'X'
+#!/bin/sh
+# handles --help
+cat <<H
+Usage: fakegrp [options]
+
+Output options:
+  --json            print JSON
+  --color WHEN      colorize the output
+Network options:
+  --proxy URL       use this proxy
+H
+X
+chmod +x $tmp/bin/fakegrp
+complete_line 1 'fakegrp --' 6 "zstyle ':zhc:*' option-groups yes"
+check "option-groups: (Output) and (Network) before the descriptions" \
+  $(( ${out[(I)*\(Output\) print JSON*]} && ${out[(I)*\(Output\) colorize*]} && ${out[(I)*\(Network\) use this proxy*]} ))
+complete_line 1 'fakegrp --'
+check "without option-groups the descriptions are as they are" $(( ${out[(I)*-- print JSON*]} && ! ${out[(I)*\(Output\)*]} ))
+
+# Deprecated and obsolete options are left out
+cat > $tmp/bin/fakedep <<'X'
+#!/bin/sh
+# handles --help
+cat <<H
+Usage: fakedep [options]
+  --old             the old way (deprecated)
+  --legacy MODE     Obsolete. Use --new.
+  --new             This replaces the deprecated --old
+  --keep            keep it
+H
+X
+chmod +x $tmp/bin/fakedep
+complete_line 1 'fakedep --'
+check "deprecated: (deprecated) and Obsolete. are left out; 'replaces the deprecated' isn't" \
+  $(( ${out[(I)*--new*]} && ${out[(I)*--keep*]} && ! ${out[(I)*--legacy*]} && ! ${out[(I)*the old way*]} ))
+complete_line 1 'fakedep --' 6 "zstyle ':zhc:*' deprecated show"
+check "deprecated show: they are offered" $(( ${out[(I)*the old way*]} && ${out[(I)*--legacy*]} ))
+if (( mantests )); then
+  cat > $tmp/man/man1/fakekindm.1 <<'X'
+.TH FAKEKINDM 1
+.SH NAME
+fakekindm \- test program
+.SH OPTIONS
+.TP
+\fB\-\-cache\fR \fISTRING\fR
+Directory to keep downloads in
+.TP
+\fB\-\-old\fR
+the old way (deprecated)
+X
+  print -r -- '#!/bin/sh' > $tmp/bin/fakekindm; chmod +x $tmp/bin/fakekindm
+  out=$(zcmd "zhc explain fakekindm")
+  [[ $out == *"values:      from the description: --cache (directories)"* && $out == *"left out:    --old (deprecated"* ]]
+  check "explain: value kinds read from descriptions, and the deprecated options left out" $(( ! $? ))
+fi
+complete_line 1 'fakedep --' 6 "zstyle ':zhc:*' ignore '--kee*'"
+check "ignore: options matching the patterns aren't offered" $(( ${out[(I)*--new*]} && ! ${out[(I)*keep it*]} ))
+
+# The options used most (shell history) come first, only real ones
+print -rl -- ': 1:0;fakeexcl --fast' ': 2:0;fakeexcl --fast x' ': 3:0;fakeexcl --color' \
+  ': 4:0;fakeexcl --fast=1' ': 5:0;fakeexcl --typo' > $tmp/.zsh_history
+complete_line 1 'fakeexcl --'
+i=${#${out%%--fast*}} j=${#${out%%--color*}} k=${#${out%%--no-color*}}
+check "history options: --fast (3 times), then --color, first; not --typo" $(( i < j && j < k && ! ${out[(I)*--typo*]} ))
+complete_line 1 'fakeexcl --' 6 "zstyle ':zhc:*' history-options no"
+i=${#${out%%--fast*}} j=${#${out%%--color*}}
+check "history-options no: in the usual order" $(( j < i ))
+command rm -f $tmp/.zsh_history
 complete_line 1 'fakeexcl --' 6 "zstyle ':zhc:*' max-desc 12"
 check "max-desc 12: a long description is cut, with …" $(( ${out[(I)*go fast*ca…*]} && ! ${out[(I)*with --safe*]} ))
 complete_line 1 'fakeexcl --'
@@ -962,9 +1061,10 @@ fakeenv-sub \- a subcommand
 only for the subcommand
 X
   zterm=xterm complete_line 1 $' fakeenv sub\C-aFAKEENV_SU' 6 "$envm"
-  check "environment: a subcommand's man page (fakeenv sub: fakeenv-sub) adds its variables" $(( ${out[(I)*FAKEENV_SUBVAR=*]} ))
+  # (the end of the name: a terminal that redraws the line may split it)
+  check "environment: a subcommand's man page (fakeenv sub: fakeenv-sub) adds its variables" $(( ${out[(I)*BVAR=*]} ))
   zterm=xterm complete_line 1 $' fakeenv other\C-aFAKEENV_SU' 6 "$envm"
-  check "environment: a word without a man page of its own adds nothing" $(( ! ${out[(I)*FAKEENV_SUBVAR*]} ))
+  check "environment: a word without a man page of its own adds nothing" $(( ! ${out[(I)*BVAR*]} ))
   zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_HOME=a' 6 "$envm"
   check "environment: FAKEENV_HOME=a<Tab> (where it keeps its files) completes directories only" $(( ${out[(I)*FAKEENV_HOME=adir/*]} ))
   print -r -- '#!/bin/sh' > $tmp/bin/zzenvcmd; chmod +x $tmp/bin/zzenvcmd
@@ -983,6 +1083,38 @@ X
 else
   print "skip - environment and .specs tests: man can't read the test's man pages"
 fi
+# zhc setup: answers by number (Enter keeps the current one), written as
+# zstyle lines to the config file, read when the plugin is loaded
+cfg=$tmp/.config/zsh-help-complete/config.zsh
+# (all questions: man ask sandbox timeout denylist history-options
+# history-values warm-on-start deprecated max-desc option-groups environment
+# fish tldr cache)
+out=$(print -l 2 2 '' '' 'zzbad' 2 '' 2 '' '' '' '' '' '' '' | zcmd "zhc setup")
+[[ -r $cfg && "$(<$cfg)" == *"man yes"*"ask no"*"denylist zzbad"*"history-options 3"*"warm-on-start 20"* && "$(<$cfg)" != *sandbox* ]]
+check "setup: the answers are written as zstyle lines (defaults left out)" $(( ! $? ))
+out=$(zcmd 'zstyle -s ":zhc:cmd:x" man v; print -r -- "man=$v"')
+check "setup: a new shell reads them" $(( ${#${(M)out:#*man=yes*}} ))
+out=$(print -l '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' | zcmd "zhc setup")
+[[ $out == *"run their --help to read their options (sandboxed, asking first)  *"* && "$(<$cfg)" == *"man yes"*"denylist zzbad"*"warm-on-start 20"* ]]
+check "setup: the current answers are marked and kept with Enter" $(( ! $? ))
+# per command: (man ask sandbox timeout history-options history-values
+# deprecated max-desc option-groups environment fish tldr cache)
+out=$(print -l '' '' '' '' '' '' 2 '' '' '' '' '' '' | zcmd "zhc setup fakekind")
+[[ "$(<$cfg)" == *":zhc:cmd:fakekind deprecated show"* && "$(<$cfg)" == *"man yes"* && $out != *"Read the man pages of the commands"* ]]
+check "setup fakekind: its own lines, the others kept, no questions only for all" $(( ! $? ))
+out=$(print -l 1 '' '' '' '' '' '' '' '' '' '' | zcmd "zhc setup")
+[[ $out != *"Before running a program"* && "$(<$cfg)" != *"man yes"* && "$(<$cfg)" != *"ask no"* \
+   && "$(<$cfg)" == *":zhc:cmd:fakekind deprecated show"* ]]
+check "setup: with man only, ask and sandbox aren't asked (nor kept); per-command lines stay" $(( ! $? ))
+zcmd "zhc setup reset" >/dev/null
+[[ ! -e $cfg ]]; check "setup reset: removes the file" $(( ! $? ))
+command rm -f $tmp/.config/zsh-help-complete/.setup-hint
+hint() { env -i HOME=$tmp PATH=$tpath zsh -f -i -c "autoload -U compinit; compinit -u -d $tmp/zcd-hint; source $root/zsh-help-complete.plugin.zsh; _zhc_setup_hint" 2>&1 }
+out=$(hint)
+check "setup hint: shown once when there is no setup file" $(( ${#${(M)out:#*run \'zhc setup\' to choose*}} ))
+out=$(hint)
+check "setup hint: not again" $(( ! ${#${(M)out:#*zhc setup*}} ))
+
 complete_line 1 'fakedanger --'
 [[ -e $tmp/RAN ]]; check "denylisted command is not run with --help" $?
 

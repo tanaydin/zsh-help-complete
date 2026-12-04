@@ -164,7 +164,8 @@ bash and fish: `$HISTFILE` or `~/.zsh_history`, `~/.bash_history`,
 their man page, fish file or tldr page now and keeps it in the cache with
 what is parsed from it, so even their first Tab is fast. Nothing is run
 and the histories are only read. `zstyle ':zhc:' history-files ...` sets
-which files are read.
+which files are read. With `zstyle ':zhc:' warm-on-start 20` it is done by
+itself, in the background before the first prompt, at most once a day.
 
 `zhc doctor` also points out other completion settings that hide or slow
 down the plugin, and how to turn each off (it changes nothing itself): the
@@ -197,7 +198,11 @@ result:      nothing; man only (the default) never runs a program.
              To read its --help: zstyle ':zhc:cmd:mytool' man yes
 ```
 
-With `man yes` it also shows the script check, the sandbox, the cache file
+When options come from a man page, fish file or tldr page it also lists
+the values whose kind is read from their description (`values: from the
+description: --cache (directories)`) and the deprecated options left out,
+so a wrong guess can be seen and turned off. With `man yes` it also shows
+the script check, the sandbox, the cache file
 and your answer. When the default `man only` finds no man page, the
 completion list says so too.
 
@@ -268,6 +273,26 @@ already (see [Safety](#safety)).
 Options written `--[no-]color` or `--cache/--no-cache` give both names.
 Options whose description says they can be repeated ("can be repeated",
 "may be given more than once") are offered again after use.
+
+The options you use most come first: `rsync -<Tab>` lists those the shell
+histories (zsh, bash, fish) show you use with rsync, most used first, as a
+group of their own ("used most"), then all of them as usual. At most five,
+only options its help or man page has, and per subcommand (`git commit`);
+the histories are read again when they change.
+`zstyle ':zhc:*' history-options 3` changes how many, `no` turns it off.
+Likewise the values you gave an option before come first when completing
+its value (`--env <Tab>`: `staging production`), if the help shows it takes
+one; `zstyle ':zhc:*' history-values no` turns that off.
+
+With `zstyle ':zhc:*' option-groups yes`, each option's description starts
+with the heading it is under in the help or man page (`--proxy -- (Network)
+use this proxy` under "Network options:"), when there are at least two such
+headings. (zsh's option list has no group headings of its own here.)
+
+Options whose description says they are deprecated or obsolete
+("(deprecated)", "is deprecated", "Obsolete.", "deprecated alias") aren't
+offered; "replaces the deprecated --foo" doesn't count against the option
+saying it. `zstyle ':zhc:*' deprecated show` offers them again.
 
 Options that exclude each other aren't offered once one is on the line:
 the names of one option (`-v, --verbose`: after `-v`, `--verbose` isn't
@@ -460,6 +485,19 @@ echo "source ~/.zsh/zsh-help-complete/zsh-help-complete.plugin.zsh" >> ~/.zshrc
 
 ## Settings
 
+`zhc setup` asks about the main settings one by one (answer with a number;
+Enter keeps the current answer, marked `*`): whether programs may be run,
+asking first, the sandbox, the timeout and commands never to run, the
+options and values used most, reading man pages when a shell starts,
+deprecated options, long descriptions, option headings, environment
+variables, fish files, tldr pages and the file cache. `zhc setup mytool`
+asks those that can be set per command, for mytool alone. The answers are written as zstyle
+lines to `~/.config/zsh-help-complete/config.zsh`, which the plugin reads
+when it is loaded, and apply at once; zstyle lines in `~/.zshrc` after the
+plugin still win. `zhc setup reset` removes the file. Until there is one,
+the first shell with the plugin says so once (`zstyle ':zhc:' setup-hint no`).
+
+All settings can also be set by hand with zstyle.
 The context is `:zhc:cmd:<command name>`: `:zhc:*` applies to every command,
 `:zhc:cmd:mytool` to one.
 

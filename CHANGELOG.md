@@ -3,6 +3,37 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
+## Unreleased
+
+### Changed
+- **The shell histories are read again when they change** (looked at once a minute at most), so what you typed since the shell started counts too.
+
+### Added
+- **`zhc setup` asks more** (the timeout, commands never to run, values used before, option headings, the file cache), and **`zhc setup mytool`** sets them for one command; the file keeps the other commands' lines.
+- **`zstyle ':zhc:*' option-groups yes`**: each option's description starts with the heading it is under in the help or man page ("Network options:" gives `(Network) use this proxy`), when there are at least two. Off by default.
+- **Values you gave before come first**: completing an option's value (`--env <Tab>`, `--env=<Tab>`) offers the values the shell histories show you gave it, most used first, as a group of their own; only if the help shows the option takes a value. `zstyle ':zhc:*' history-values no`.
+- **A hint to run `zhc setup`**, once, in the first interactive shell with the plugin and no setup file. `zstyle ':zhc:' setup-hint no` turns it off.
+
+### Fixed
+- `zhc` alone printed "shift count must be <= $#" instead of its usage.
+- A test that failed now and then on DragonFly BSD, where the line is redrawn after completing it.
+
+## 0.12.0 (2026-12-04)
+
+### Added
+- **`zhc setup`**: a few questions about the main settings (whether programs may be run, the sandbox, the options used most, reading man pages at start, deprecated options, long descriptions, environment variables, fish and tldr), answered by number; the answers are kept as zstyle lines in `~/.config/zsh-help-complete/config.zsh`, read when the plugin is loaded. `zhc setup reset` removes them.
+
+## 0.11.0 (2026-12-04)
+
+### Added
+- **`zhc explain`** lists the option values whose kind is read from their description (`--cache (directories)`) and the deprecated options left out.
+- **Deprecated and obsolete options are left out**: those whose description says "(deprecated)", "is deprecated", "Obsolete." and the like, on their line or (man pages) the lines below. `zstyle ':zhc:*' deprecated show` offers them again.
+- **`zstyle ':zhc:' warm-on-start N`**: `zhc warm N` by itself, in the background before the first prompt, at most once a day. Off by default.
+- **The options you use most come first**: `rsync -<Tab>` lists, as a group of their own, the options the zsh, bash and fish histories show you use most with it (per subcommand too: `git commit -<Tab>`), at most five and only real ones. `zstyle ':zhc:*' history-options N|no`.
+
+### Fixed
+- **`zstyle ':zhc:*' ignore`** works: its patterns were handed to `_arguments -i` one by one, which takes an array's name or a `(pattern ...)` list, so nothing was left out.
+
 ## 0.10.0 (2026-12-04)
 
 ### Added

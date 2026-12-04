@@ -7,7 +7,8 @@
 #
 # Commands may be in PATH or given as a path to an executable (./script.py).
 #
-# Settings (via zstyle, before or after sourcing). The context is
+# Settings: zhc setup asks about the main ones and keeps the answers in
+# ~/.config/zsh-help-complete/config.zsh. All of them via zstyle, before or after sourcing. The context is
 # ':zhc:cmd:<command name>', so ':zhc:*' applies to all and
 # ':zhc:cmd:mytool' to one command:
 #   zstyle ':zhc:*' timeout 5                 # seconds allowed per help call (default 5)
@@ -24,7 +25,13 @@
 #   zstyle ':zhc:*' cache no                  # don't keep parsed help output and man pages in files
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
 #   zstyle ':zhc:*' max-desc 80                 # cut long descriptions (first sentence, 80 characters)
+#   zstyle ':zhc:*' option-groups yes           # put the heading an option is under before its description
 #   zstyle ':zhc:' history-files ~/.zsh_history   # what zhc warm reads (default: zsh, bash, fish)
+#   zstyle ':zhc:*' history-options no          # don't put the options used most first (default: 5)
+#   zstyle ':zhc:*' history-values no           # don't offer the values given to an option before first
+#   zstyle ':zhc:' warm-on-start 20           # zhc warm 20 in the background, once a day (default: off)
+#   zstyle ':zhc:*' deprecated show            # offer deprecated and obsolete options too (default: hide)
+#   zstyle ':zhc:' setup-hint no              # don't point out zhc setup (once, without a setup file)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' fish no                   # don't read fish completion files (read after man pages)
@@ -47,6 +54,11 @@
 # against it, offering to turn them off (zhc fixes [list|clear]).
 
 (( $+functions[compdef] )) || { print -u2 "zsh-help-complete: compinit is required"; return 1 }
+
+# The settings zhc setup wrote (zstyle lines), read first: zstyle lines in
+# ~/.zshrc after the plugin is loaded still win
+[[ -r ${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete/config.zsh ]] \
+  && source ${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete/config.zsh
 
 # Where the plugin was loaded from, each time (zhc doctor points out a second
 # copy, or the same one loaded twice)
@@ -87,6 +99,7 @@ _zhc_run() {
   # "--" as that value and offer nothing. There it is a plain option.
   (( _zhc_old_arguments )) \
     && REPLY=${REPLY//(#b)(--[[:alnum:]][[:alnum:]_-]#)\[=[^[:space:],]#/$match[1]}
+  zstyle -t ":zhc:cmd:${${1%% *}:t}" option-groups && _zhc_option_groups "$REPLY"
   print -r -- "$REPLY"
 }
 autoload -Uz is-at-least
@@ -775,6 +788,21 @@ _zhc_explain() {
     print -r -- "result:      options from the $v; nothing is run"
     _zhc_posaction "$text"
     [[ -n $REPLY ]] && print -r -- "arguments:   $REPLY (from the SYNOPSIS or Usage line)"
+    # value kinds read from descriptions, and options left out
+    local -a sargs vargs kn
+    local kv
+    _zhc_vk_notes=()
+    _zhc_value_specs "$text"
+    for kv in $_zhc_vk_notes; do
+      case ${kv#*:} in
+        ('_files -/') v=directories ;; (_files) v=files ;; (_hosts) v=hosts ;;
+        (_urls) v=URLs ;; (_users) v=users ;; (_ports) v=ports ;; (*) v=${kv#*:} ;;
+      esac
+      kn+=( "${kv%%:*} ($v)" )
+    done
+    (( $#kn )) && print -r -- "values:      from the description: ${(j:, :)kn[1,8]}${kn[9]:+, ...}"
+    _zhc_deprecated "$text"
+    (( $#reply )) && print -r -- "left out:    ${(j:, :)reply[1,8]}${reply[9]:+, ...} (deprecated or obsolete; zstyle deprecated show)"
     _zhc_envvars "$text"
     (( $#reply )) && print -r -- "environment: ${#reply} variables: ${(j:, :)${(@)reply[1,8]%%:*}}${reply[9]:+, ...} (completed before the command: NAME<Tab> ${cmd:t})"
     _zhc_commands "$text"
@@ -1200,6 +1228,38 @@ _zhc_fixes_hook() {
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _zhc_fixes_hook
 
+# zstyle warm-on-start N: before the first prompt, zhc warm N in the
+# background, silently, at most once a day (the cache's .warm file says
+# when it last did). Off by default. Nothing is run but zsh and man.
+_zhc_warm_hook() {
+  setopt localoptions extendedglob
+  add-zsh-hook -d precmd _zhc_warm_hook
+  local n dir
+  zstyle -s ':zhc:' warm-on-start n && [[ $n == <1-> ]] || return 0
+  zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
+  dir=${~dir}
+  [[ -n $dir/.warm(#qNmh-24) ]] && return 0
+  _zhc_mkdir $dir && : >| $dir/.warm 2>/dev/null
+  ( _zhc_warm $n >/dev/null 2>&1 &! )
+  return 0
+}
+add-zsh-hook precmd _zhc_warm_hook
+
+# Once, before the first prompt of the first interactive shell with the
+# plugin and no zhc setup file: a line pointing to zhc setup. The
+# .setup-hint file next to it says it was shown. zstyle setup-hint no.
+_zhc_setup_hint() {
+  add-zsh-hook -d precmd _zhc_setup_hint
+  [[ -o interactive ]] || return 0
+  zstyle -T ':zhc:' setup-hint || return 0
+  local d=${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete
+  [[ -e $d/config.zsh || -e $d/.setup-hint ]] && return 0
+  _zhc_mkdir $d && : >| $d/.setup-hint 2>/dev/null || return 0
+  print -r -- "zsh-help-complete: run 'zhc setup' to choose the main settings (shown once)"
+  return 0
+}
+add-zsh-hook precmd _zhc_setup_hint
+
 # Other completion settings that work against this plugin, for zhc doctor:
 # reply gets, for each, a line saying what it is and one saying how to turn
 # it off; _zhc_cfix, for each, how zhc can turn it off itself (empty: only by
@@ -1267,24 +1327,39 @@ _zhc_conflicts() {
 # zhc allow|deny|forget <command>...  zhc list  zhc cache [list|prune|clear]
 # zhc explain <command> [subcommand...]  zhc install-completion <command>
 # zhc generate [--print] <command>  zhc doctor
-# reply = the commands in the shell histories (zsh: $HISTFILE or
-# ~/.zsh_history; bash: $HISTFILE_BASH or ~/.bash_history; fish:
-# fish_history), most used first: each line's first word after "sudo",
-# "env", "time" and the like and VAR=value assignments. zstyle history-files
-# replaces the list. Only read, here.
-_zhc_history_cmds() {
+# The shell histories (zsh: $HISTFILE or ~/.zsh_history; bash:
+# $HISTFILE_BASH or ~/.bash_history; fish: fish_history; the last 10000
+# lines of each): how often each command was used (_zhc_hist_cmds) and,
+# for each command and "command subcommand", its options and their values,
+# most used first (_zhc_hist_opts, _zhc_hist_vals, NUL-separated). Read
+# again when the files changed (size, time), which is looked at once a
+# minute at most. A line's command is its first word after "sudo", "env",
+# "time" and the like and VAR=value assignments; "--opt=value" counts as
+# --opt. zstyle history-files replaces the list of files. Only read, here.
+typeset -gA _zhc_hist_cmds _zhc_hist_opts _zhc_hist_vals
+typeset -g _zhc_hist_stamp
+typeset -gi _zhc_hist_checked=-1000
+_zhc_history_load() {
   setopt localoptions extendedglob
-  local f line w
-  local -a files words
-  local -A n
+  (( SECONDS - _zhc_hist_checked < 60 )) && return
+  _zhc_hist_checked=$SECONDS
+  local f line w k o v stamp=
+  local -i i
+  local -a files words lines
+  local -A oc vc
   if ! zstyle -a ':zhc:' history-files files; then
     files=( ${HISTFILE:-$HOME/.zsh_history} ${HISTFILE_BASH:-$HOME/.bash_history}
             ${XDG_DATA_HOME:-$HOME/.local/share}/fish/fish_history )
   fi
+  for f in ${(u)~files}; do _zhc_stamp $f; stamp+="$f|$REPLY;"; done
+  [[ $stamp == "$_zhc_hist_stamp" ]] && return
+  _zhc_hist_stamp=$stamp
+  _zhc_hist_cmds=() _zhc_hist_opts=() _zhc_hist_vals=()
   for f in ${(u)~files}; do
     [[ -r $f && -f $f ]] || continue
     # (zsh writes "metafied" bytes; a line that isn't text is skipped)
-    for line in "${(@f)$(<$f)}"; do
+    lines=( "${(@f)$(<$f)}" )
+    for line in "${(@)lines[$(( $#lines > 10000 ? $#lines - 9999 : 1 )),-1]}"; do
       case $line in
         (\#[0-9]*) continue ;;                 # bash timestamps
         (": "<->:<->\;*) line=${line#*\;} ;;   # zsh extended history
@@ -1297,12 +1372,113 @@ _zhc_history_cmds() {
       done
       w=${words[1]}
       [[ $w == [[:alnum:]][[:alnum:]_.+-]# ]] || continue
-      (( n[$w]++ ))
+      (( _zhc_hist_cmds[$w]++ ))
+      # its options, for the command and for "command subcommand"
+      k=$w
+      [[ $words[2] == [[:alnum:]][[:alnum:]_.:-]# ]] && k+=" $words[2]"
+      for (( i = 2; i <= $#words; i++ )); do
+        o=$words[i]
+        [[ $o == -- ]] && break
+        [[ $o == -* ]] || continue
+        # its value: "--opt=value", or the next word (whether the option
+        # takes one is checked when it is offered)
+        if [[ $o == *=* ]]; then v=${o#*=}
+        elif [[ $words[i+1] != (-*|) ]]; then v=$words[i+1]
+        else v=
+        fi
+        o=${o%%=*}
+        [[ $o == -(-|)[[:alnum:]][[:alnum:]_-]# ]] || continue
+        (( oc[$w|$o]++ ))
+        [[ $k != $w ]] && (( oc[$k|$o]++ ))
+        if [[ -n $v && $#v -le 60 && $v != *[\$\`\"\'\\\|\;\&\<\>\(\)]* ]]; then
+          (( vc[$w|$o|$v]++ ))
+          [[ $k != $w ]] && (( vc[$k|$o|$v]++ ))
+        fi
+      done
     done
   done
-  reply=( ${(k)n} )
+  # per command, its options most used first
+  local -A per
+  for k in ${(k)oc}; do
+    per[${k%|*}]+="${(l:8::0:)oc[$k]} ${k##*|}"$'\0'
+  done
+  for k in ${(k)per}; do
+    _zhc_hist_opts[$k]=${(pj:\0:)${${(On)${(ps:\0:)per[$k]}}#* }}
+  done
+  # per command and option, the values given to it, most used first
+  per=()
+  for k in ${(k)vc}; do
+    per[${k%|*}]+="${(l:8::0:)vc[$k]} ${k##*|}"$'\0'
+  done
+  for k in ${(k)per}; do
+    _zhc_hist_vals[$k]=${(pj:\0:)${${(On)${(ps:\0:)per[$k]}}#* }}
+  done
+}
+
+# The values given before (in the shell histories) to the option whose value
+# is being completed ("--env <Tab>", "--env=<Tab>"), offered first as a
+# group of their own ("used before"): at most 5, only if the help or man
+# page ($1) shows the option takes a value. zstyle history-values no.
+_zhc_history_values() {
+  setopt localoptions extendedglob
+  local text=$1 key=$2 ctx=$3 o v
+  local -a vals
+  zstyle -T $ctx history-values || return 1
+  [[ $PREFIX == -* && $PREFIX != --*=* ]] && return 1
+  if [[ $PREFIX == (#b)(--[[:alnum:]][[:alnum:]_-]#)=* ]]; then o=$match[1]
+  elif (( CURRENT > 2 )) && [[ $words[CURRENT-1] == -(-|)[[:alnum:]][[:alnum:]_-]# ]]; then o=$words[CURRENT-1]
+  else return 1
+  fi
+  _zhc_history_load
+  local hk="$key|$o"
+  [[ -n ${_zhc_hist_vals[$hk]} ]] || return 1
+  # the option takes a value: "--opt=X", "--opt[=X]", "--opt X", "--opt <x>", "-o FILE"
+  local tp="*[[:space:],]${(b)o}(=|\\[=|[ ]<|[ ]\\{|[ ][A-Z][A-Z0-9_-]#(|[[:space:],]*))*"
+  [[ $text == ${~tp} ]] || return 1
+  [[ $PREFIX == --*=* ]] && compset -P '*='
+  for v in ${(ps:\0:)_zhc_hist_vals[$hk]}; do
+    (( $#vals >= 5 )) && break
+    [[ $v == ${PREFIX}* ]] && vals+=( $v )
+  done
+  (( $#vals )) || return 1
+  local expl
+  _wanted -V history-values expl 'used before' compadd -- $vals
+}
+
+# reply = the commands in the shell histories, most used first
+_zhc_history_cmds() {
+  setopt localoptions extendedglob
+  _zhc_history_load
+  reply=( ${(k)_zhc_hist_cmds} )
   # most used first, then by name
-  reply=( ${${(On)${(@)reply/(#m)*/${(l:8::0:)n[$MATCH]} $MATCH}}#* } )
+  reply=( ${${(On)${(@)reply/(#m)*/${(l:8::0:)_zhc_hist_cmds[$MATCH]} $MATCH}}#* } )
+}
+
+# The options of the command being completed (with its subcommands, $@)
+# used most in the shell histories, offered first as a group of their own
+# ("used most") when the word is "-" or "--": at most 5 (zstyle
+# history-options: a number, or no), and only options its help or man page
+# ($1) has.
+_zhc_history_offer() {
+  setopt localoptions extendedglob
+  local text=$1 key=$2 ctx=$3 n o
+  local -a opts
+  zstyle -s $ctx history-options n || n=5
+  [[ $n == <1-> ]] || return 1
+  [[ $PREFIX == (-|--) && -z $SUFFIX ]] || return 1
+  _zhc_history_load
+  [[ -n $_zhc_hist_opts[$key] ]] || return 1
+  # (an option must be one the text names: no typos, no other tool's)
+  local -A known
+  for o in ${(M)${=${text//[,=\[\]\(\)<>|\/]/ }}:#-*}; do known[$o]=1; done
+  for o in ${(ps:\0:)_zhc_hist_opts[$key]}; do
+    (( $#opts >= n )) && break
+    [[ $o == ${PREFIX}* ]] && (( ${+known[$o]} )) || continue
+    opts+=( $o )
+  done
+  (( $#opts )) || return 1
+  local expl
+  _wanted -V history-options expl 'used most' compadd -Q -- $opts
 }
 
 # zhc warm [N]: read now what the first Tab would read, for the N (50)
@@ -1336,6 +1512,124 @@ _zhc_warm() {
     _zhc_specs_save "$text" "$tid" "$tfile" "$tkey"
   done
   print -r -- "warm: $found of the $done most used commands without a completion of their own have a man page, fish file or tldr page; read and kept"
+}
+
+# zhc setup [command]: a few questions about the main settings, answered
+# with a number, or a list of words (Enter keeps the current answer, marked
+# *); the answers are written as zstyle lines to
+# ~/.config/zsh-help-complete/config.zsh, which the plugin reads when it is
+# loaded, and apply at once. With a command, the questions that can be set
+# per command, for it alone (context :zhc:cmd:<command>); the lines of the
+# other contexts in the file are kept. zhc setup reset removes the file.
+# Questions: [style, scope (all: also per command; global: only for all),
+# question, value:label... or "words"]; the value "-" is the default (no
+# line written).
+_zhc_setup() {
+  setopt localoptions extendedglob
+  local f=${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete/config.zsh
+  if [[ $1 == reset ]]; then
+    command rm -f -- $f && print -r -- "removed $f (new shells use the defaults and your ~/.zshrc)"
+    return
+  fi
+  (( $# <= 1 )) && [[ $1 != -* ]] || { print -u2 "usage: zhc setup [command] | zhc setup reset"; return 2 }
+  local cmd=$1 ctx gctx look qctx
+  local -a lines q keep cur edited defs
+  local mode ans style v mark line
+  local -i i k sel
+  if [[ -n $cmd ]]; then
+    ctx=":zhc:cmd:$cmd" look=":zhc:cmd:$cmd" edited=( $ctx )
+    print -r -- "zsh-help-complete setup for $cmd alone (the default: as for all commands). Enter keeps the current answer (*)."
+  else
+    ctx=':zhc:*' gctx=':zhc:' look=':zhc:cmd:-' edited=( ':zhc:*' ':zhc:' )
+    print -r -- "zsh-help-complete setup: Enter keeps the current answer (*). For one command: zhc setup <command>."
+  fi
+  zstyle -s $look man mode || mode=only
+  local -a qs=(
+    "man|all|Commands without a man page, fish file or tldr page:|-:complete nothing for them; never run a program (default)|yes:run their --help to read their options (sandboxed, asking first)|no:always run --help, even with a man page"
+    "ask|all|Before running a program's --help for the first time:|-:ask (default)|no:don't ask"
+    "sandbox|all|Run --help in a sandbox (read-only, no network)?|-:yes (default; nothing is run without one)|no:no, run it as it is"
+    "timeout|all|Seconds a --help may take:|-:5 (default)|2:2|10:10"
+    "denylist|global|Commands never to run with --help, besides the built-in list (words; - for none):|words"
+    "history-options|all|Options you use most (from your shell histories) first:|-:the 5 used most (default)|3:the 3 used most|no:no"
+    "history-values|all|Values you gave an option before (shell histories) first:|-:yes (default)|no:no"
+    "warm-on-start|global|Read the man pages of the commands you use most when a shell starts:|-:no (default)|20:the 20 used most, in the background, once a day|50:the 50 used most, in the background, once a day"
+    "deprecated|all|Deprecated and obsolete options:|-:leave them out (default)|show:offer them too"
+    "max-desc|all|Long descriptions:|-:show them whole (default)|80:cut to the first sentence and 80 characters|120:cut to the first sentence and 120 characters"
+    "option-groups|all|The heading an option is under (Network options), before its description:|-:no (default)|yes:yes"
+    "environment|all|Environment variables before a command (RSYNC_<Tab> rsync):|-:complete them (default)|no:don't"
+    "fish|all|fish completion files:|-:read them (default)|no:don't"
+    "tldr|all|tldr pages (from a tldr client's cache):|-:read them (default)|no:don't"
+    "cache|all|Keep what is read in files (~/.cache/zsh-help-complete), so new shells are fast:|-:yes (default)|no:no"
+  )
+  for v in $qs; do
+    q=( "${(@s:|:)v}" ); style=$q[1]
+    [[ -n $cmd && $q[2] == global ]] && continue
+    # (warm-on-start is read in the context :zhc:)
+    [[ $style == warm-on-start ]] && qctx=$gctx || qctx=$ctx
+    # (asking, the sandbox, timeouts and the denylist matter only when
+    # programs may be run)
+    [[ $style == (ask|sandbox|timeout|denylist) && $mode == only ]] && continue
+    print -rl -- "" "$q[3]"
+    if [[ $q[4] == words ]]; then
+      zstyle -a $look $style cur || cur=()
+      print -rn -- "words [${cur:-none}]: "
+      read -r ans || ans=
+      if [[ -z $ans ]]; then (( $#cur )) && lines+=( "zstyle ${(q)qctx} $style ${(j: :)${(@q)cur}}" )
+      elif [[ $ans != - ]]; then lines+=( "zstyle ${(q)qctx} $style ${(j: :)${(@q)${=ans}}}" )
+      fi
+      continue
+    fi
+    # the current answer: what this context has ("-" when nothing of its own)
+    v=-
+    if [[ -n $cmd ]]; then
+      defs=( ${(f)"$(zstyle -L $qctx $style)"} )
+      (( $#defs )) && zstyle -s $qctx $style v
+    else
+      zstyle -s ${${qctx:#:zhc:}:+$look}${${(M)qctx:#:zhc:}:+:zhc:} $style v || v=-
+    fi
+    sel=0
+    for (( i = 4; i <= $#q; i++ )); do
+      k=$(( i - 3 ))
+      mark=
+      [[ ${q[i]%%:*} == $v ]] && sel=$k mark='  *'
+      print -r -- "  $k) ${q[i]#*:}$mark"
+    done
+    (( sel )) || sel=1
+    while true; do
+      print -rn -- "choice [$sel]: "
+      read -r ans || ans=
+      [[ -z $ans ]] && ans=$sel
+      [[ $ans == <1-> ]] && (( ans <= $#q - 3 )) && break
+      print -r -- "  a number from 1 to $(( $#q - 3 ))"
+    done
+    v=${q[ans + 3]%%:*}
+    if [[ $style == man ]]; then
+      if [[ $v != - ]]; then mode=$v
+      elif [[ -z $cmd ]]; then mode=only
+      else zstyle -s ':zhc:cmd:-' man mode || mode=only
+      fi
+    fi
+    [[ $v == - ]] || lines+=( "zstyle ${(q)qctx} $style ${(q)v}" )
+  done
+  # the file: its lines for other contexts, and these
+  if [[ -r $f ]]; then
+    for line in "${(@f)$(<$f)}"; do
+      [[ $line == zstyle\ * ]] || continue
+      (( ${edited[(Ie)${(Q)${(z)line}[2]}]} )) || keep+=( "$line" )
+    done
+  fi
+  _zhc_mkdir ${f:h} || { print -u2 "zhc: can't write $f"; return 1 }
+  { print -r -- "# Written by zhc setup ($(date +%F)); zhc setup changes it, zhc setup reset removes it"
+    print -rl -- $keep $lines } >| $f
+  # now, in this shell too: the styles asked about as the file says
+  for v in $qs; do
+    q=( "${(@s:|:)v}" )
+    for line in $edited; do zstyle -d $line $q[1]; done
+  done
+  source $f
+  print -rl -- "" "Written to $f (read when the plugin is loaded):"
+  (( $#lines )) && print -rl -- "  "$^lines || print -r -- "  (all defaults${cmd:+ for $cmd})"
+  print -r -- "zstyle lines in your ~/.zshrc after the plugin is loaded still win."
 }
 
 # zhc stats: what is in the cache (man pages, help output, parsed .specs,
@@ -1373,7 +1667,7 @@ _zhc_stats() {
 
 zhc() {
   setopt localoptions extendedglob
-  local action=$1 c dir; shift
+  local action=$1 c dir; (( $# )) && shift
   case $action in
     allow|deny|forget)
       (( $# )) || { print -u2 "usage: zhc $action <command>..."; return 2 }
@@ -1404,6 +1698,8 @@ zhc() {
       _zhc_stats ;;
     warm)
       _zhc_warm "$@" ;;
+    setup)
+      _zhc_setup "$@" ;;
     cache)
       zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
       dir=${~dir}
@@ -1450,7 +1746,7 @@ zhc() {
     *)
       print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc list  |  zhc explain <command> [subcommand...]"
       print -u2 "       zhc install-completion <command>  |  zhc generate [--print] <command>"
-      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor  |  zhc stats  |  zhc warm [N]  |  zhc fixes [list|clear]"
+      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor  |  zhc stats  |  zhc warm [N]  |  zhc setup [reset]  |  zhc fixes [list|clear]"
       return 2 ;;
   esac
 }
@@ -2039,6 +2335,9 @@ _zhc_value_specs() {
     else
       # DIR, FILE, HOST, USER, URL, PORT ...
       _zhc_value_kind "$arg" "$d"; act=${REPLY:- }
+      # (for zhc explain: the kinds that come from a description)
+      [[ -n $REPLY && $_zhc_vk_src == description ]] \
+        && _zhc_vk_notes+=( "${o:-${names[1]:-$optpart}}:$REPLY" )
     fi
     [[ -n $o && $act != ' ' ]] && vargs+=( "$o(|\\[)=*:${o#--}:$act" )
     [[ $arg == \{* || -z $arg ]] && arg=value
@@ -2058,6 +2357,73 @@ _zhc_value_specs() {
       sargs+=( "-${sh}[$d]:$an:$act" ); done_names[-$sh]=1
     fi
   done
+}
+
+# reply = the names of the options text $1 says are deprecated or obsolete:
+# "(deprecated)", "is deprecated", "Obsolete.", "deprecated alias", "...
+# in favor of"; on the option's line or the more indented lines after it
+# (man pages). Not "replaces the deprecated --foo". Kept for the session
+# under the text's name $2.
+typeset -gA _zhc_dep_reply
+_zhc_deprecated() {
+  setopt localoptions extendedglob
+  if [[ -n $2 ]] && (( ${+_zhc_dep_reply[$2]} )); then
+    reply=( ${(ps:\0:)_zhc_dep_reply[$2]} ); return
+  fi
+  local line ind optpart
+  local -a cur all
+  local dep='(#i)(*(\(|[[:space:]]|(#s))(deprecated|obsolete)(\)|[.:;,!]|(#e)| alias| option| synonym| in favou#r| and will| since| for)*|*(is|are|now|been|considered) (deprecated|obsolete)*)'
+  for line in "${(@f)1}"; do
+    if [[ $line == (#b)([[:space:]]#)(-[[:alnum:]-][^[:space:]]#)* ]]; then
+      ind=${#match[1]}
+      optpart=${${line##[[:space:]]#}%%  *}
+      _zhc_opt_names "$optpart"; cur=( $reply )
+      [[ -n $cur && ${line#*$optpart} == ${~dep} ]] && { all+=( $cur ); cur=() }
+    elif (( $#cur )) && [[ $line == (#b)([[:space:]]#)[^[:space:]]* ]] && (( ${#match[1]} > ind )); then
+      [[ $line == ${~dep} ]] && { all+=( $cur ); cur=() }
+    else
+      cur=()
+    fi
+  done
+  reply=( ${(u)all} )
+  if [[ -n $2 ]]; then
+    _zhc_memo_full _zhc_dep_reply
+    _zhc_dep_reply[$2]=${(pj:\0:)reply}
+  fi
+}
+
+# zstyle option-groups yes: REPLY = text $1 with each option's description
+# starting with the heading it is under ("Network options:" or a man page's
+# "   Network options": "--proxy  (Network) use this proxy"), and the
+# caller's assoc ogroup (if declared) = option name -> heading. Headings:
+# short lines, less indented than options, starting with a capital, not
+# ending in a period; "Options", "Description" and the like start no group.
+# Unchanged unless there are at least two groups.
+_zhc_option_groups() {
+  setopt localoptions extendedglob
+  local line grp ind rest op desc n
+  local -a out
+  local -A seen
+  local -i groups=0
+  for line in "${(@f)1}"; do
+    if [[ $line == (#b)([[:space:]](#c0,4))([A-Z][A-Za-z0-9 /,\&+-](#c1,40))(:|)[[:space:]]# && $match[2] != *.(#e) ]]; then
+      grp=${match[2]%%[[:space:]]#}
+      [[ $grp == (#i)((general |common |global |)(options|flags|arguments)|usage|description|synopsis|commands|subcommands|examples|environment|see also|name) ]] && grp=
+      grp=${grp% [Oo]ptions}
+      [[ -n $grp ]] && (( ! ${+seen[$grp]} )) && { seen[$grp]=1; (( groups++ )) }
+    elif [[ -n $grp && $line == [[:space:]]##-* ]]; then
+      ind=${(M)line##[[:space:]]#} rest=${line#$ind}
+      op=${rest%%  *} desc=${rest#$op}
+      if [[ -n ${desc//[[:space:]]/} ]]; then
+        line="$ind$op${(M)desc##[[:space:]]#}($grp) ${desc##[[:space:]]#}"
+      fi
+      if (( ${+parameters[ogroup]} )); then
+        _zhc_opt_names "${op%%[[:space:]]*}" && for n in $reply; do ogroup[$n]=$grp; done
+      fi
+    fi
+    out+=( "$line" )
+  done
+  (( groups >= 2 )) && REPLY=${(F)out} || { REPLY=$1; (( ${+parameters[ogroup]} )) && ogroup=() }
 }
 
 # zstyle max-desc N: the descriptions in the caller's sargs are cut to their
@@ -2137,7 +2503,8 @@ _zhc_options() {
 
   local -a iargs
   local p l o v
-  for p in $ignore; do iargs+=( -i "$p" ); done
+  # (_arguments -i takes an array's name or "(pattern ...)", not a pattern)
+  (( $#ignore )) && iargs+=( -i "(${(j: :)ignore})" )
 
   # The help of the command (or subcommand) being completed: its subcommand
   # names, and the values its options take
@@ -2180,6 +2547,31 @@ _zhc_options() {
   # (after the specs are kept: changing the style needs no new parsing)
   local maxd
   zstyle -s $ctx max-desc maxd && [[ $maxd == <1-> ]] && _zhc_cut_descs $maxd
+  # zstyle option-groups yes: the heading an option is under, before its
+  # description (the help text gets it in _zhc_run)
+  if zstyle -t $ctx option-groups; then
+    local -A ogroup
+    local -i si
+    _zhc_option_groups "$text"
+    for (( si = 1; si <= $#sargs; si++ )); do
+      [[ $sargs[si] == (#b)((\([^\)]#\)|)(\*|))(-[^\[=+]#)((=|=-|+|)\[)(*) ]] || continue
+      [[ -n ${ogroup[$match[4]]} ]] || continue
+      sargs[si]="$match[1]$match[4]$match[5]($ogroup[$match[4]]) $match[7]"
+    done
+  fi
+  # Deprecated and obsolete options are left out (zstyle deprecated show)
+  local depv
+  zstyle -s $ctx deprecated depv || depv=hide
+  if [[ $depv != (show|yes|true|on|1) ]]; then
+    _zhc_deprecated "$text" "$tid"
+    if (( $#reply )); then
+
+      local dpat="(${(j:|:)${(@b)reply}})"
+      sargs=( ${sargs:#(\([^\)]#\)|)(\*|)${~dpat}(|=|=-|+|-)\[*} )
+      # (_arguments -i takes an array's name or "(pattern ...)")
+      iargs+=( -i "(${(j: :)${(@b)reply}})" )
+    fi
+  fi
 
   # Complete as if "cmd sub" were the command: _call_program evals the help
   # call, so it runs "cmd sub --help", and _arguments keeps a separate cache
@@ -2194,9 +2586,14 @@ _zhc_options() {
   # "pattern:descr:action" would give every option a mandatory argument.
   # After "--": values of options with listed choices, then directories and
   # files for options whose value is named like DIR, FILE or PATH.
+  # The options used most first (from the shell histories)
+  local -i hret=1
+  _zhc_history_offer "$text" "${cmd:t}${subs:+ $subs[1]}" "$ctx" && hret=0
+  _zhc_history_values "$text" "${cmd:t}${subs:+ $subs[1]}" "$ctx" && hret=0
   _arguments -s "${posargs[@]}" "${sargs[@]}" -- "${iargs[@]}" "${vargs[@]}" \
     '*=*(DIR|dir)*:directory:_files -/' '*=*(FILE|file|PATH|path)*:file:_files'
   ret=$?
+  (( hret )) || ret=0
   if (( $#subs )); then
     words=( "${owords[@]}" ); CURRENT=$ocur
   fi
@@ -2317,10 +2714,14 @@ _zhc_env_kind() {
 # from the value's name (DIR, FILE, HOST, ...), else from the first sentence
 # of the description, unless the name says it's a number, a size, a mode
 # or the like ("--max-filesize SIZE  Maximum file size" isn't a file).
+typeset -g _zhc_vk_src
+typeset -ga _zhc_vk_notes
 _zhc_value_kind() {
   setopt localoptions extendedglob
+  _zhc_vk_src=name
   _zhc_kind "$1" loose
   [[ -n $REPLY ]] && return
+  _zhc_vk_src=description
   local w=${(L)${${1#<}%>}}
   [[ $w == ([^a-z]#(num|number|n|count|size|bytes|seconds|secs|sec|time|timeout|duration|rate|level|mode|format|fmt|lines|depth|limit|max|min|width|height|retries|percent|int|integer|float|speed|len|length|days|hours|minutes|ms|kb|mb|when|type|kind|style|color|policy|algo|algorithm|method|lang|locale)[^a-z]#|<->) ]] && return
   # Only what the description starts with says what the value is
@@ -2399,6 +2800,7 @@ _zhc_zhc() {
     'doctor:show what the plugin can use here, and conflicts to turn off'
     'stats:show what is cached, the answers given and what this shell read'
     'warm:read now the man pages of the commands used most (from the shell histories)'
+    'setup:answer a few questions to set the main settings'
     'fixes:list or clear the conflicts turned off with zhc doctor'
   )
   if (( CURRENT == 2 )); then
@@ -2424,6 +2826,8 @@ _zhc_zhc() {
     (fixes)
       (( CURRENT == 3 )) && compadd list clear ;;
     (stats|warm) ;;
+    (setup)
+      (( CURRENT == 3 )) && compadd reset ;;
     (cache)
       local -a cacts=(
         'list:list the cached commands'
