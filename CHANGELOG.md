@@ -3,6 +3,11 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
+## Unreleased
+
+### Added
+- **What a value is, from the description**: `--cache STRING  Directory to keep downloads in` completes directories; likewise hosts, URLs, users, ports and files, from the first words of the description, when the value's name says nothing and isn't a number, size, mode or the like.
+
 ## 0.9.0 (2026-12-04)
 
 ### Added

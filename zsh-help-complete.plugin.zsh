@@ -975,7 +975,7 @@ _zhc_gen_specs() {
         _zhc_prose_values "$l" "${${arg#<}%>}" text; vals=( $reply )
       fi
       if (( $#vals )); then act="(${(j: :)${(@q)vals}})"
-      else _zhc_kind "$arg" loose; act=${REPLY:- }
+      else _zhc_value_kind "$arg" "$d"; act=${REPLY:- }
       fi
       [[ $arg == \{* ]] && arg=value
       an=${(L)${${${arg#<}%>}//:/-}}
@@ -1964,7 +1964,7 @@ _zhc_value_specs() {
       act="(${(j: :)${(@q)vals}})"
     else
       # DIR, FILE, HOST, USER, URL, PORT ...
-      _zhc_kind "$arg" loose; act=${REPLY:- }
+      _zhc_value_kind "$arg" "$d"; act=${REPLY:- }
     fi
     [[ -n $o && $act != ' ' ]] && vargs+=( "$o(|\\[)=*:${o#--}:$act" )
     [[ $arg == \{* || -z $arg ]] && arg=value
@@ -2235,10 +2235,48 @@ _zhc_env_kind() {
   case $d in
     (*[^a-z](directory|folder)[^a-z]*) REPLY='_files -/' ;;
     (*[^a-z](command|program|shell|editor|pager)[^a-z]*) REPLY='_command_names -e' ;;
-    (*[^a-z](url|proxy)[^a-z]*) REPLY=_urls ;;
-    (*[^a-z](host|hostname|server)[^a-z]*) REPLY=_hosts ;;
-    (*[^a-z](user|username)[^a-z]*) REPLY=_users ;;
-    (*[^a-z](file|path|filename)[^a-z]*) REPLY=_files ;;
+    (*) _zhc_desc_kind "$2" ;;
+  esac
+}
+
+# REPLY = completion function for the value $1 of an option described as $2:
+# from the value's name (DIR, FILE, HOST, ...), else from the first sentence
+# of the description, unless the name says it's a number, a size, a mode
+# or the like ("--max-filesize SIZE  Maximum file size" isn't a file).
+_zhc_value_kind() {
+  setopt localoptions extendedglob
+  _zhc_kind "$1" loose
+  [[ -n $REPLY ]] && return
+  local w=${(L)${${1#<}%>}}
+  [[ $w == ([^a-z]#(num|number|n|count|size|bytes|seconds|secs|sec|time|timeout|duration|rate|level|mode|format|fmt|lines|depth|limit|max|min|width|height|retries|percent|int|integer|float|speed|len|length|days|hours|minutes|ms|kb|mb|when|type|kind|style|color|policy|algo|algorithm|method|lang|locale)[^a-z]#|<->) ]] && return
+  # Only what the description starts with says what the value is
+  # ("Hostname to connect to", "Use DIR as the cache directory": yes;
+  # "... on which the user's account expires": no): its first three words
+  # after articles and the usual verbs
+  local -a ws=( ${=${(L)${2%%. *}}//[^a-z0-9 ]/ } )
+  while (( $#ws )) && [[ $ws[1] == (the|a|an|use|uses|using|set|sets|specify|specifies|select|give|given|take|takes|connect|send|listen|bind|write|read|save|load|store|output|input|to|on|from|in|into|as|of|for|with|at|name|path|which|this|that|alternate|alternative|custom|default|optional|local|remote|target|destination|source) ]]; do
+    shift ws
+  done
+  _zhc_desc_kind "${(j: :)ws[1,3]}"
+}
+
+# REPLY = completion function for a value whose description ($1) says what
+# it is: a directory, a URL (or proxy), a host, a user, a port number, a
+# file; empty when it says none of these. Directories first ("a directory
+# of files"); "user agent", "host header" and the like aren't users or
+# hosts.
+_zhc_desc_kind() {
+  setopt localoptions extendedglob
+  local d=" ${(L)1} "
+  d=${d//(user[- ]agent|host[- ]header|host[- ]key|port[- ]forward*)/ }
+  REPLY=
+  case $d in
+    (*[^a-z](directory|directories|folder|dir)[^a-z]*) REPLY='_files -/' ;;
+    (*[^a-z](url|urls|uri|proxy)[^a-z]*) REPLY=_urls ;;
+    (*[^a-z](host|hosts|hostname|hostnames)[^a-z]*) REPLY=_hosts ;;
+    (*[^a-z](user|users|username|login name)[^a-z]*) REPLY=_users ;;
+    (*[^a-z]port( number|)[^a-z]*) REPLY=_ports ;;
+    (*[^a-z](file|files|filename|path)[^a-z]*) REPLY=_files ;;
   esac
 }
 

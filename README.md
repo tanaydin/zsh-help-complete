@@ -266,6 +266,11 @@ offered), `--X` and `--no-X`, and options whose description says so
 ("mutually exclusive with --foo", "cannot be used with -a", "conflicts
 with", "incompatible with"), both ways.
 
+A value whose name says nothing (`--cache STRING`) is completed by what the
+description starts with: "Directory to keep downloads in" completes
+directories, and likewise hosts, URLs, users, ports and files; not for a
+value named like a number (`SIZE`, `NUM`, `TIMEOUT`).
+
 Options that take a value are recognized in the forms `--tag TAG`,
 `--tag=TAG`, `--color[=WHEN]`, `--env {a,b}`, `--color <WHEN>` and
 `--name string` (Go), so `tool --tag v1 --<Tab>` skips the value. Short

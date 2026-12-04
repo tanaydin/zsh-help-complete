@@ -792,6 +792,25 @@ check "stats: cache counts and size, answers, this shell" $(( ! $? ))
 out=$(zcmd "zhc cache clear")
 check "cache clear: removes the cache" $(( ! $(ls $tmp/.cache/zsh-help-complete 2>/dev/null | wc -l) ))
 
+# What a value is, from the start of the option's description when its
+# name says nothing; not for a value named like a number
+cat > $tmp/bin/fakekind <<'X'
+#!/bin/sh
+# handles --help
+cat <<H
+Usage: fakekind [options]
+  --cache STRING        Directory to keep downloads in
+  --max-filesize SIZE   Maximum file size
+  --note TEXT           A note on the user who ran it
+H
+X
+chmod +x $tmp/bin/fakekind
+complete_line 1 'fakekind --cache a'
+check "value kinds: 'Directory to keep ...' completes directories" $(( ${out[(I)*fakekind --cache adir/*]} ))
+out=$(zcmd "zstyle ':zhc:*' man yes; zstyle ':zhc:*' ask no; zstyle ':zhc:*' sandbox no; zhc generate --print fakekind")
+[[ $out == *--cache=*_files\ -/* && $out == *--max-filesize=*:size:\ * && $out != *--max-filesize=*_files* \
+   && $out == *--note=*:text:\ * && $out != *--note=*_users* ]]
+check "value kinds: SIZE (Maximum file size) isn't a file, a later mention of a user isn't users" $(( ! $? ))
 
 # Options that exclude each other: the names of one option, --X / --no-X,
 # and what a description says
