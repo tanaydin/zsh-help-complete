@@ -1508,12 +1508,16 @@ _zhc_warm() {
   print -r -- "warm: $found of the $done most used commands without a completion of their own have a man page, fish file or tldr page; read and kept"
 }
 
-# zhc setup: a few questions about the main settings, answered with a
-# number (Enter keeps the current one, marked *); the answers are written as
-# zstyle lines to ~/.config/zsh-help-complete/config.zsh, which the plugin
-# reads when it is loaded, and apply at once. zhc setup reset removes it.
-# Questions: [context, style, question, value:label...]; the value "-" is
-# the default (no line written).
+# zhc setup [command]: a few questions about the main settings, answered
+# with a number, or a list of words (Enter keeps the current answer, marked
+# *); the answers are written as zstyle lines to
+# ~/.config/zsh-help-complete/config.zsh, which the plugin reads when it is
+# loaded, and apply at once. With a command, the questions that can be set
+# per command, for it alone (context :zhc:cmd:<command>); the lines of the
+# other contexts in the file are kept. zhc setup reset removes the file.
+# Questions: [style, scope (all: also per command; global: only for all),
+# question, value:label... or "words"]; the value "-" is the default (no
+# line written).
 _zhc_setup() {
   setopt localoptions extendedglob
   local f=${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete/config.zsh
@@ -1521,34 +1525,67 @@ _zhc_setup() {
     command rm -f -- $f && print -r -- "removed $f (new shells use the defaults and your ~/.zshrc)"
     return
   fi
-  [[ -z $1 ]] || { print -u2 "usage: zhc setup [reset]"; return 2 }
-  local -a lines q
-  local mode=only ans ctx style cur v mark
+  (( $# <= 1 )) && [[ $1 != -* ]] || { print -u2 "usage: zhc setup [command] | zhc setup reset"; return 2 }
+  local cmd=$1 ctx gctx look qctx
+  local -a lines q keep cur edited defs
+  local mode ans style v mark line
   local -i i k sel
-  print -r -- "zsh-help-complete setup: Enter keeps the current answer (*)."
+  if [[ -n $cmd ]]; then
+    ctx=":zhc:cmd:$cmd" look=":zhc:cmd:$cmd" edited=( $ctx )
+    print -r -- "zsh-help-complete setup for $cmd alone (the default: as for all commands). Enter keeps the current answer (*)."
+  else
+    ctx=':zhc:*' gctx=':zhc:' look=':zhc:cmd:-' edited=( ':zhc:*' ':zhc:' )
+    print -r -- "zsh-help-complete setup: Enter keeps the current answer (*). For one command: zhc setup <command>."
+  fi
+  zstyle -s $look man mode || mode=only
   local -a qs=(
-    "man|:zhc:*|Commands without a man page, fish file or tldr page:|-:complete nothing for them; never run a program (default)|yes:run their --help to read their options (sandboxed, asking first)|no:always run --help, even with a man page"
-    "ask|:zhc:*|Before running a program's --help for the first time:|-:ask (default)|no:don't ask"
-    "sandbox|:zhc:*|Run --help in a sandbox (read-only, no network)?|-:yes (default; nothing is run without one)|no:no, run it as it is"
-    "history-options|:zhc:*|Options you use most (from your shell histories) first:|-:the 5 used most (default)|3:the 3 used most|no:no"
-    "warm-on-start|:zhc:|Read the man pages of the commands you use most when a shell starts:|-:no (default)|20:the 20 used most, in the background, once a day|50:the 50 used most, in the background, once a day"
-    "deprecated|:zhc:*|Deprecated and obsolete options:|-:leave them out (default)|show:offer them too"
-    "max-desc|:zhc:*|Long descriptions:|-:show them whole (default)|80:cut to the first sentence and 80 characters|120:cut to the first sentence and 120 characters"
-    "environment|:zhc:*|Environment variables before a command (RSYNC_<Tab> rsync):|-:complete them (default)|no:don't"
-    "fish|:zhc:*|fish completion files:|-:read them (default)|no:don't"
-    "tldr|:zhc:*|tldr pages (from a tldr client's cache):|-:read them (default)|no:don't"
+    "man|all|Commands without a man page, fish file or tldr page:|-:complete nothing for them; never run a program (default)|yes:run their --help to read their options (sandboxed, asking first)|no:always run --help, even with a man page"
+    "ask|all|Before running a program's --help for the first time:|-:ask (default)|no:don't ask"
+    "sandbox|all|Run --help in a sandbox (read-only, no network)?|-:yes (default; nothing is run without one)|no:no, run it as it is"
+    "timeout|all|Seconds a --help may take:|-:5 (default)|2:2|10:10"
+    "denylist|global|Commands never to run with --help, besides the built-in list (words; - for none):|words"
+    "history-options|all|Options you use most (from your shell histories) first:|-:the 5 used most (default)|3:the 3 used most|no:no"
+    "history-values|all|Values you gave an option before (shell histories) first:|-:yes (default)|no:no"
+    "warm-on-start|global|Read the man pages of the commands you use most when a shell starts:|-:no (default)|20:the 20 used most, in the background, once a day|50:the 50 used most, in the background, once a day"
+    "deprecated|all|Deprecated and obsolete options:|-:leave them out (default)|show:offer them too"
+    "max-desc|all|Long descriptions:|-:show them whole (default)|80:cut to the first sentence and 80 characters|120:cut to the first sentence and 120 characters"
+    "option-groups|all|The heading an option is under (Network options), before its description:|-:no (default)|yes:yes"
+    "environment|all|Environment variables before a command (RSYNC_<Tab> rsync):|-:complete them (default)|no:don't"
+    "fish|all|fish completion files:|-:read them (default)|no:don't"
+    "tldr|all|tldr pages (from a tldr client's cache):|-:read them (default)|no:don't"
+    "cache|all|Keep what is read in files (~/.cache/zsh-help-complete), so new shells are fast:|-:yes (default)|no:no"
   )
   for v in $qs; do
-    q=( "${(@s:|:)v}" ); style=$q[1] ctx=$q[2]
-    # (asking and the sandbox matter only when programs may be run)
-    [[ $style == (ask|sandbox) && $mode == only ]] && continue
-    zstyle -s $ctx $style cur || cur=-
+    q=( "${(@s:|:)v}" ); style=$q[1]
+    [[ -n $cmd && $q[2] == global ]] && continue
+    # (warm-on-start is read in the context :zhc:)
+    [[ $style == warm-on-start ]] && qctx=$gctx || qctx=$ctx
+    # (asking, the sandbox, timeouts and the denylist matter only when
+    # programs may be run)
+    [[ $style == (ask|sandbox|timeout|denylist) && $mode == only ]] && continue
     print -rl -- "" "$q[3]"
+    if [[ $q[4] == words ]]; then
+      zstyle -a $look $style cur || cur=()
+      print -rn -- "words [${cur:-none}]: "
+      read -r ans || ans=
+      if [[ -z $ans ]]; then (( $#cur )) && lines+=( "zstyle ${(q)qctx} $style ${(j: :)${(@q)cur}}" )
+      elif [[ $ans != - ]]; then lines+=( "zstyle ${(q)qctx} $style ${(j: :)${(@q)${=ans}}}" )
+      fi
+      continue
+    fi
+    # the current answer: what this context has ("-" when nothing of its own)
+    v=-
+    if [[ -n $cmd ]]; then
+      defs=( ${(f)"$(zstyle -L $qctx $style)"} )
+      (( $#defs )) && zstyle -s $qctx $style v
+    else
+      zstyle -s ${${qctx:#:zhc:}:+$look}${${(M)qctx:#:zhc:}:+:zhc:} $style v || v=-
+    fi
     sel=0
     for (( i = 4; i <= $#q; i++ )); do
       k=$(( i - 3 ))
       mark=
-      [[ ${q[i]%%:*} == $cur ]] && sel=$k mark='  *'
+      [[ ${q[i]%%:*} == $v ]] && sel=$k mark='  *'
       print -r -- "  $k) ${q[i]#*:}$mark"
     done
     (( sel )) || sel=1
@@ -1560,17 +1597,32 @@ _zhc_setup() {
       print -r -- "  a number from 1 to $(( $#q - 3 ))"
     done
     v=${q[ans + 3]%%:*}
-    [[ $style == man ]] && mode=${${v:#-}:-only}
-    [[ $v == - ]] || lines+=( "zstyle ${(q)ctx} $style ${(q)v}" )
+    if [[ $style == man ]]; then
+      if [[ $v != - ]]; then mode=$v
+      elif [[ -z $cmd ]]; then mode=only
+      else zstyle -s ':zhc:cmd:-' man mode || mode=only
+      fi
+    fi
+    [[ $v == - ]] || lines+=( "zstyle ${(q)qctx} $style ${(q)v}" )
   done
+  # the file: its lines for other contexts, and these
+  if [[ -r $f ]]; then
+    for line in "${(@f)$(<$f)}"; do
+      [[ $line == zstyle\ * ]] || continue
+      (( ${edited[(Ie)${(Q)${(z)line}[2]}]} )) || keep+=( "$line" )
+    done
+  fi
   _zhc_mkdir ${f:h} || { print -u2 "zhc: can't write $f"; return 1 }
   { print -r -- "# Written by zhc setup ($(date +%F)); zhc setup changes it, zhc setup reset removes it"
-    print -rl -- $lines } >| $f
+    print -rl -- $keep $lines } >| $f
   # now, in this shell too: the styles asked about as the file says
-  for v in $qs; do q=( "${(@s:|:)v}" ); zstyle -d $q[2] $q[1]; done
+  for v in $qs; do
+    q=( "${(@s:|:)v}" )
+    for line in $edited; do zstyle -d $line $q[1]; done
+  done
   source $f
   print -rl -- "" "Written to $f (read when the plugin is loaded):"
-  (( $#lines )) && print -rl -- "  "$^lines || print -r -- "  (all defaults)"
+  (( $#lines )) && print -rl -- "  "$^lines || print -r -- "  (all defaults${cmd:+ for $cmd})"
   print -r -- "zstyle lines in your ~/.zshrc after the plugin is loaded still win."
 }
 

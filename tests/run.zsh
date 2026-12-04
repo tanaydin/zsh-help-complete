@@ -1049,17 +1049,26 @@ fi
 # zhc setup: answers by number (Enter keeps the current one), written as
 # zstyle lines to the config file, read when the plugin is loaded
 cfg=$tmp/.config/zsh-help-complete/config.zsh
-out=$(print -l 2 2 '' 2 2 '' '' '' '' '' | zcmd "zhc setup")
-[[ -r $cfg && "$(<$cfg)" == *"man yes"*"ask no"*"history-options 3"*"warm-on-start 20"* && "$(<$cfg)" != *sandbox* ]]
+# (all questions: man ask sandbox timeout denylist history-options
+# history-values warm-on-start deprecated max-desc option-groups environment
+# fish tldr cache)
+out=$(print -l 2 2 '' '' 'zzbad' 2 '' 2 '' '' '' '' '' '' '' | zcmd "zhc setup")
+[[ -r $cfg && "$(<$cfg)" == *"man yes"*"ask no"*"denylist zzbad"*"history-options 3"*"warm-on-start 20"* && "$(<$cfg)" != *sandbox* ]]
 check "setup: the answers are written as zstyle lines (defaults left out)" $(( ! $? ))
 out=$(zcmd 'zstyle -s ":zhc:cmd:x" man v; print -r -- "man=$v"')
 check "setup: a new shell reads them" $(( ${#${(M)out:#*man=yes*}} ))
-out=$(print -l '' '' '' '' '' '' '' '' '' '' | zcmd "zhc setup")
-[[ $out == *"run their --help to read their options (sandboxed, asking first)  *"* && "$(<$cfg)" == *"man yes"*"warm-on-start 20"* ]]
+out=$(print -l '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' | zcmd "zhc setup")
+[[ $out == *"run their --help to read their options (sandboxed, asking first)  *"* && "$(<$cfg)" == *"man yes"*"denylist zzbad"*"warm-on-start 20"* ]]
 check "setup: the current answers are marked and kept with Enter" $(( ! $? ))
-out=$(print -l 1 '' '' '' '' '' '' '' | zcmd "zhc setup")
-[[ $out != *"Before running a program"* && "$(<$cfg)" != *"man "* && "$(<$cfg)" != *"ask no"* ]]
-check "setup: with man only, ask and sandbox aren't asked (nor kept)" $(( ! $? ))
+# per command: (man ask sandbox timeout history-options history-values
+# deprecated max-desc option-groups environment fish tldr cache)
+out=$(print -l '' '' '' '' '' '' 2 '' '' '' '' '' '' | zcmd "zhc setup fakekind")
+[[ "$(<$cfg)" == *":zhc:cmd:fakekind deprecated show"* && "$(<$cfg)" == *"man yes"* && $out != *"Read the man pages of the commands"* ]]
+check "setup fakekind: its own lines, the others kept, no questions only for all" $(( ! $? ))
+out=$(print -l 1 '' '' '' '' '' '' '' '' '' '' | zcmd "zhc setup")
+[[ $out != *"Before running a program"* && "$(<$cfg)" != *"man yes"* && "$(<$cfg)" != *"ask no"* \
+   && "$(<$cfg)" == *":zhc:cmd:fakekind deprecated show"* ]]
+check "setup: with man only, ask and sandbox aren't asked (nor kept); per-command lines stay" $(( ! $? ))
 zcmd "zhc setup reset" >/dev/null
 [[ ! -e $cfg ]]; check "setup reset: removes the file" $(( ! $? ))
 command rm -f $tmp/.config/zsh-help-complete/.setup-hint

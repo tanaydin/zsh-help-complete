@@ -486,9 +486,11 @@ echo "source ~/.zsh/zsh-help-complete/zsh-help-complete.plugin.zsh" >> ~/.zshrc
 
 `zhc setup` asks about the main settings one by one (answer with a number;
 Enter keeps the current answer, marked `*`): whether programs may be run,
-asking first and the sandbox, the options used most, reading man pages when
-a shell starts, deprecated options, long descriptions, environment
-variables, fish files and tldr pages. The answers are written as zstyle
+asking first, the sandbox, the timeout and commands never to run, the
+options and values used most, reading man pages when a shell starts,
+deprecated options, long descriptions, option headings, environment
+variables, fish files, tldr pages and the file cache. `zhc setup mytool`
+asks those that can be set per command, for mytool alone. The answers are written as zstyle
 lines to `~/.config/zsh-help-complete/config.zsh`, which the plugin reads
 when it is loaded, and apply at once; zstyle lines in `~/.zshrc` after the
 plugin still win. `zhc setup reset` removes the file. Until there is one,
