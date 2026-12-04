@@ -279,6 +279,9 @@ histories (zsh, bash, fish) show you use with rsync, most used first, as a
 group of their own ("used most"), then all of them as usual. At most five,
 only options its help or man page has, and per subcommand (`git commit`).
 `zstyle ':zhc:*' history-options 3` changes how many, `no` turns it off.
+Likewise the values you gave an option before come first when completing
+its value (`--env <Tab>`: `staging production`), if the help shows it takes
+one; `zstyle ':zhc:*' history-values no` turns that off.
 
 Options whose description says they are deprecated or obsolete
 ("(deprecated)", "is deprecated", "Obsolete.", "deprecated alias") aren't

@@ -835,6 +835,14 @@ out=$(zcmd "zstyle ':zhc:*' man yes; zstyle ':zhc:*' ask no; zstyle ':zhc:*' san
 [[ $out == *--cache=*_files\ -/* && $out == *--max-filesize=*:size:\ * && $out != *--max-filesize=*_files* \
    && $out == *--note=*:text:\ * && $out != *--note=*_users* ]]
 check "value kinds: SIZE (Maximum file size) isn't a file, a later mention of a user isn't users" $(( ! $? ))
+# The values given to an option before (shell history) come first
+print -rl -- ': 1:0;fakekind --cache /opt/dl' ': 2:0;fakekind --cache /opt/dl' ': 3:0;fakekind --cache=/srv/x' > $tmp/.zsh_history
+complete_line 1 'fakekind --cache '
+i=${#${out%%/opt/dl*}} j=${#${out%%/srv/x*}}
+check "history values: --cache <Tab> offers /opt/dl (twice) then /srv/x" $(( ${out[(I)*/opt/dl*]} && ${out[(I)*/srv/x*]} && i < j ))
+complete_line 1 'fakekind --cache ' 6 "zstyle ':zhc:*' history-values no"
+check "history-values no: not offered" $(( ! ${out[(I)*/opt/dl*]} ))
+command rm -f $tmp/.zsh_history
 
 # Options that exclude each other: the names of one option, --X / --no-X,
 # and what a description says

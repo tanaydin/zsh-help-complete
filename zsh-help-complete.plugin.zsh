@@ -27,6 +27,7 @@
 #   zstyle ':zhc:*' max-desc 80                 # cut long descriptions (first sentence, 80 characters)
 #   zstyle ':zhc:' history-files ~/.zsh_history   # what zhc warm reads (default: zsh, bash, fish)
 #   zstyle ':zhc:*' history-options no          # don't put the options used most first (default: 5)
+#   zstyle ':zhc:*' history-values no           # don't offer the values given to an option before first
 #   zstyle ':zhc:' warm-on-start 20           # zhc warm 20 in the background, once a day (default: off)
 #   zstyle ':zhc:*' deprecated show            # offer deprecated and obsolete options too (default: hide)
 #   zstyle ':zhc:' setup-hint no              # don't point out zhc setup (once, without a setup file)
@@ -1332,15 +1333,16 @@ _zhc_conflicts() {
 # is its first word after "sudo", "env", "time" and the like and VAR=value
 # assignments; "--opt=value" counts as --opt. zstyle history-files replaces
 # the list of files. Only read, here.
-typeset -gA _zhc_hist_cmds _zhc_hist_opts
+typeset -gA _zhc_hist_cmds _zhc_hist_opts _zhc_hist_vals
 typeset -gi _zhc_hist_loaded=0
 _zhc_history_load() {
   (( _zhc_hist_loaded )) && return
   _zhc_hist_loaded=1
   setopt localoptions extendedglob
-  local f line w k o
+  local f line w k o v
+  local -i i
   local -a files words lines
-  local -A oc
+  local -A oc vc
   if ! zstyle -a ':zhc:' history-files files; then
     files=( ${HISTFILE:-$HOME/.zsh_history} ${HISTFILE_BASH:-$HOME/.bash_history}
             ${XDG_DATA_HOME:-$HOME/.local/share}/fish/fish_history )
@@ -1366,12 +1368,24 @@ _zhc_history_load() {
       # its options, for the command and for "command subcommand"
       k=$w
       [[ $words[2] == [[:alnum:]][[:alnum:]_.:-]# ]] && k+=" $words[2]"
-      for o in ${(M)words[2,-1]:#-*}; do
+      for (( i = 2; i <= $#words; i++ )); do
+        o=$words[i]
         [[ $o == -- ]] && break
+        [[ $o == -* ]] || continue
+        # its value: "--opt=value", or the next word (whether the option
+        # takes one is checked when it is offered)
+        if [[ $o == *=* ]]; then v=${o#*=}
+        elif [[ $words[i+1] != (-*|) ]]; then v=$words[i+1]
+        else v=
+        fi
         o=${o%%=*}
         [[ $o == -(-|)[[:alnum:]][[:alnum:]_-]# ]] || continue
         (( oc[$w|$o]++ ))
         [[ $k != $w ]] && (( oc[$k|$o]++ ))
+        if [[ -n $v && $#v -le 60 && $v != *[\$\`\"\'\\\|\;\&\<\>\(\)]* ]]; then
+          (( vc[$w|$o|$v]++ ))
+          [[ $k != $w ]] && (( vc[$k|$o|$v]++ ))
+        fi
       done
     done
   done
@@ -1383,6 +1397,44 @@ _zhc_history_load() {
   for k in ${(k)per}; do
     _zhc_hist_opts[$k]=${(pj:\0:)${${(On)${(ps:\0:)per[$k]}}#* }}
   done
+  # per command and option, the values given to it, most used first
+  per=()
+  for k in ${(k)vc}; do
+    per[${k%|*}]+="${(l:8::0:)vc[$k]} ${k##*|}"$'\0'
+  done
+  for k in ${(k)per}; do
+    _zhc_hist_vals[$k]=${(pj:\0:)${${(On)${(ps:\0:)per[$k]}}#* }}
+  done
+}
+
+# The values given before (in the shell histories) to the option whose value
+# is being completed ("--env <Tab>", "--env=<Tab>"), offered first as a
+# group of their own ("used before"): at most 5, only if the help or man
+# page ($1) shows the option takes a value. zstyle history-values no.
+_zhc_history_values() {
+  setopt localoptions extendedglob
+  local text=$1 key=$2 ctx=$3 o v
+  local -a vals
+  zstyle -T $ctx history-values || return 1
+  [[ $PREFIX == -* && $PREFIX != --*=* ]] && return 1
+  if [[ $PREFIX == (#b)(--[[:alnum:]][[:alnum:]_-]#)=* ]]; then o=$match[1]
+  elif (( CURRENT > 2 )) && [[ $words[CURRENT-1] == -(-|)[[:alnum:]][[:alnum:]_-]# ]]; then o=$words[CURRENT-1]
+  else return 1
+  fi
+  _zhc_history_load
+  local hk="$key|$o"
+  [[ -n ${_zhc_hist_vals[$hk]} ]] || return 1
+  # the option takes a value: "--opt=X", "--opt[=X]", "--opt X", "--opt <x>", "-o FILE"
+  local tp="*[[:space:],]${(b)o}(=|\\[=|[ ]<|[ ]\\{|[ ][A-Z][A-Z0-9_-]#(|[[:space:],]*))*"
+  [[ $text == ${~tp} ]] || return 1
+  [[ $PREFIX == --*=* ]] && compset -P '*='
+  for v in ${(ps:\0:)_zhc_hist_vals[$hk]}; do
+    (( $#vals >= 5 )) && break
+    [[ $v == ${PREFIX}* ]] && vals+=( $v )
+  done
+  (( $#vals )) || return 1
+  local expl
+  _wanted -V history-values expl 'used before' compadd -- $vals
 }
 
 # reply = the commands in the shell histories, most used first
@@ -2431,6 +2483,7 @@ _zhc_options() {
   # The options used most first (from the shell histories)
   local -i hret=1
   _zhc_history_offer "$text" "${cmd:t}${subs:+ $subs[1]}" "$ctx" && hret=0
+  _zhc_history_values "$text" "${cmd:t}${subs:+ $subs[1]}" "$ctx" && hret=0
   _arguments -s "${posargs[@]}" "${sargs[@]}" -- "${iargs[@]}" "${vargs[@]}" \
     '*=*(DIR|dir)*:directory:_files -/' '*=*(FILE|file|PATH|path)*:file:_files'
   ret=$?

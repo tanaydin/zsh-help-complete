@@ -6,6 +6,7 @@ All notable changes, newest first. The same notes are on the
 ## Unreleased
 
 ### Added
+- **Values you gave before come first**: completing an option's value (`--env <Tab>`, `--env=<Tab>`) offers the values the shell histories show you gave it, most used first, as a group of their own; only if the help shows the option takes a value. `zstyle ':zhc:*' history-values no`.
 - **A hint to run `zhc setup`**, once, in the first interactive shell with the plugin and no setup file. `zstyle ':zhc:' setup-hint no` turns it off.
 
 ### Fixed
