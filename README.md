@@ -251,6 +251,12 @@ Options written `--[no-]color` or `--cache/--no-cache` give both names.
 Options whose description says they can be repeated ("can be repeated",
 "may be given more than once") are offered again after use.
 
+Options that exclude each other aren't offered once one is on the line:
+the names of one option (`-v, --verbose`: after `-v`, `--verbose` isn't
+offered), `--X` and `--no-X`, and options whose description says so
+("mutually exclusive with --foo", "cannot be used with -a", "conflicts
+with", "incompatible with"), both ways.
+
 Options that take a value are recognized in the forms `--tag TAG`,
 `--tag=TAG`, `--color[=WHEN]`, `--env {a,b}`, `--color <WHEN>` and
 `--name string` (Go), so `tool --tag v1 --<Tab>` skips the value. Short

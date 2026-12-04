@@ -1658,14 +1658,91 @@ _zhc_text() {
   _zhc_help $path_cmd "$@" --help
 }
 
+# reply = the option names an option list ($1, "-v, --verbose") gives:
+# "--[no-]color" is --color and --no-color. Empty when it is prose that
+# starts with an option ("--sort is specified."): a sentence, or three
+# words in a row that aren't options.
+_zhc_opt_names() {
+  setopt localoptions extendedglob
+  local n
+  local -i ex=0
+  local -a toks=( ${(s: :)${1//,/ }} )
+  reply=()
+  for n in $toks; do
+    if [[ $n == -* ]]; then ex=0
+    elif [[ $n == *. ]] || (( ++ex > 2 )); then return 1
+    fi
+  done
+  for n in ${(M)toks:#-*}; do
+    if [[ $n == (#b)--\[no-\]([[:alnum:]][[:alnum:]_-]#)* ]]; then
+      reply+=( --$match[1] --no-$match[1] )
+    else
+      n=${${n%%\[*}%%=*}
+      [[ $n == (-[[:alnum:]]|--[[:alnum:]][[:alnum:]_-]#) ]] && reply+=( $n )
+    fi
+  done
+}
+
+# ex (the caller's association) = for each option name, the names of the
+# options it excludes, from the entries in ents (the caller's): --X and
+# --no-X; and sentences of a description ("mutually exclusive with -a",
+# "cannot be used with --foo", "conflicts with", "incompatible with"),
+# both ways. Only names that the text lists as options count.
+_zhc_exclusions() {
+  setopt localoptions extendedglob
+  local l op d s n t
+  local -a all entnames nm tg
+  local -i i=0
+  for l in $ents; do
+    op=${${l##[[:space:]]#}%%[[:space:]][[:space:]]*}
+    _zhc_opt_names "$op"
+    entnames+=( "$reply" ); all+=( $reply )
+  done
+  for n in ${(M)all:#--no-?*}; do
+    t=--${n#--no-}
+    (( ${all[(Ie)$t]} )) || continue
+    ex[$n]+=" $t" ex[$t]+=" $n"
+  done
+  for l in $ents; do
+    (( i++ ))
+    [[ $l == (#i)*(exclusive|be used with|be used together with|be combined with|conflicts with|compatible with)* ]] || continue
+    nm=( ${=entnames[i]} )
+    (( $#nm )) || continue
+    op=${${l##[[:space:]]#}%%[[:space:]][[:space:]]*}
+    d=${${l##[[:space:]]#}#$op}
+    for s in "${(@s:. :)${d//;/. }}"; do
+      tg=()
+      if [[ $s == (#i)*mutually[[:space:]]##exclusive* ]]; then
+        # "--a and --b are mutually exclusive", "mutually exclusive with -c"
+        tg=( ${(M)${=${s//[,()\[\]]/ }}:#(-|--)[[:alnum:]]*} )
+      elif [[ $s == (#ib)*(cannot|can\'t|can not|must not|may not)[[:space:]]##be[[:space:]]##(used|combined|given|specified)[[:space:]]##(together[[:space:]]##|)with[[:space:]]##(*) \
+           || $s == (#ib)*(conflicts|incompatible|not compatible)[[:space:]]##with[[:space:]]##(*) ]]; then
+        # the options right after it: "with -a, -b or --c", "with the --x option"
+        for t in ${=${match[-1]//[,()\[\]]/ }}; do
+          if [[ $t == (-|--)[[:alnum:]]* ]]; then tg+=( $t )
+          elif [[ $t != (#i)(and|or|nor|the|either|any|of|option|options|flag|flags) ]]; then break
+          fi
+        done
+      fi
+      for t in ${${${tg%%[.:]}%%=*}%%\[*}; do
+        (( ${all[(Ie)$t]} && ! ${nm[(Ie)$t]} )) || continue
+        for n in $nm; do ex[$n]+=" $t" ex[$t]+=" $n"; done
+      done
+    done
+  done
+}
+
 # sargs and vargs (arrays of the caller, _zhc_options) = _arguments specs
-# for the options in the help text $1 that take a value, and for options
-# that may be repeated
+# for the options in the help text $1 that take a value, for options that
+# may be repeated, and for options that exclude others: "-v, --verbose"
+# (after one, the other isn't offered), --X and --no-X, and those that a
+# description says can't be used together (see _zhc_exclusions)
 typeset -gA _zhc_vs_sargs _zhc_vs_vargs
 _zhc_value_specs() {
   setopt localoptions extendedglob
-  local text=$1 l o v cur optpart arg sh d act rep n an
-  local -a ents vals names
+  local text=$1 l o v cur optpart arg sh d act rep n an pre
+  local -a ents vals names excl
+  local -A ex done_names
   local -A zhc_prose_memo
   local -a zhc_ps_lines zhc_ps_sents   # (see _zhc_prose_search)
   # One entry per option: its line plus the indented lines after it (the
@@ -1680,6 +1757,7 @@ _zhc_value_specs() {
     fi
   done
   [[ -n $cur ]] && ents+=( "$cur" )
+  _zhc_exclusions
   # For each option that takes a value: its values, from the help format
   # (argparse {a,b}, clap, commander) or the description ("WHEN is
   # 'always', 'never', or 'auto'"). Long options get a pattern after "--"
@@ -1695,9 +1773,15 @@ _zhc_value_specs() {
     if [[ $d == (#i)*((can|may) be (repeated|given more than once|used more than once|specified more than once|used multiple times|given multiple times|specified multiple times)|repeatable)* \
           && $optpart != *\[no-\]* ]]; then
       rep='*'
-      names=( ${${${(M)${(s: :)${optpart//,/ }}:#-*}%%\[*}%%=*} )
-      names=( ${(M)names:#(-[[:alnum:]]|--[[:alnum:]][[:alnum:]_-]#)} )
     fi
+    # Its names, and what it excludes: its other names (unless it may be
+    # repeated) and those of ex. Such an option gets specs of its own
+    # (once per name: an option listed twice keeps the first).
+    _zhc_opt_names "$optpart"; names=( ${reply:#(${(j:|:)${(@b)${(@k)done_names}}})} )
+    excl=( ${=${(j: :)${(@)names/(#m)*/$ex[$MATCH]}}} )
+    [[ -z $rep ]] && (( $#names > 1 || $#excl )) && excl+=( $names )
+    excl=( ${(u)excl} )
+    pre=${excl:+(${(j: :)excl})}$rep
     if [[ $optpart =~ '(--[[:alnum:]][[:alnum:]_-]*)\[?=(\{[^}]*\}|<[^>]+>|[^][:space:],]+)' ]]; then
       o=$match[1] arg=$match[2]
     fi
@@ -1710,7 +1794,9 @@ _zhc_value_specs() {
       sh=$match[2]
     fi
     if [[ -z $o && -z $sh ]]; then
-      [[ -n $rep ]] && for n in $names; do sargs+=( "*${n}[$d]" ); done
+      if [[ -n $pre ]]; then
+        for n in $names; do sargs+=( "$pre${n}[$d]" ); done_names[$n]=1; done
+      fi
       continue
     fi
     if [[ $arg =~ '^\{([^}]*)\}$' ]]; then                   # argparse {a,b}
@@ -1732,17 +1818,20 @@ _zhc_value_specs() {
     [[ -n $o && $act != ' ' ]] && vargs+=( "$o(|\\[)=*:${o#--}:$act" )
     [[ $arg == \{* || -z $arg ]] && arg=value
     an=${(L)${${arg#<}%>}}
-    if [[ -n $rep ]]; then
+    if [[ -n $pre ]]; then
       for n in $names; do
-        if [[ $n == --* && $optpart == *$n\[=* ]]; then sargs+=( "*$n=-[$d]::$an:$act" )
-        elif [[ $n == --* && $n == $o ]]; then sargs+=( "*$n=[$d]:$an:$act" )
-        elif [[ $n == -$sh ]]; then sargs+=( "*${n}[$d]:$an:$act" )
-        else sargs+=( "*${n}[$d]" )
+        if [[ $n == --* && $optpart == *$n\[=* ]]; then sargs+=( "$pre$n=-[$d]::$an:$act" )
+        elif [[ $n == --* && $n == $o ]]; then sargs+=( "$pre$n=[$d]:$an:$act" )
+        elif [[ $n == -$sh ]]; then sargs+=( "$pre${n}[$d]:$an:$act" )
+        else sargs+=( "$pre${n}[$d]" )
         fi
+        done_names[$n]=1
       done
       continue
     fi
-    [[ -n $sh ]] && sargs+=( "-${sh}[$d]:$an:$act" )
+    if [[ -n $sh ]] && (( ! ${+done_names[-$sh]} )); then
+      sargs+=( "-${sh}[$d]:$an:$act" ); done_names[-$sh]=1
+    fi
   done
 }
 
