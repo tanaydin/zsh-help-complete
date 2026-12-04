@@ -34,6 +34,12 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y zsh bubblewrap
 
+      # (the ARM64 image keeps AppArmor's restriction on unprivileged user
+      # namespaces, which bwrap needs; the x86_64 one lifts it)
+      - name: Allow user namespaces (Linux)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
       - name: Install GNU timeout (macOS)
         if: runner.os == 'macOS'
         run: brew list coreutils >/dev/null 2>&1 || brew install coreutils
@@ -91,7 +97,7 @@ jobs:
             install: |
               xbps-install -Syu xbps
               xbps-install -Syu
-              xbps-install -y zsh man-db python3 util-linux bubblewrap tar gzip
+              xbps-install -y zsh man-db python3 util-linux bubblewrap tar gzip ncurses-base
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     container:
@@ -99,7 +105,7 @@ jobs:
       options: --privileged
     timeout-minutes: 15
     env:
-      ZHC_REQUIRE_SANDBOX: ${{ matrix.nosandbox && '' || '1' }}
+      ZHC_REQUIRE_SANDBOX: ${{ matrix.nosandbox && '0' || '1' }}
     steps:
       - name: Install packages
         run: ${{ matrix.install }}
@@ -201,7 +207,9 @@ jobs:
         uses: vmactions/solaris-vm@v1
         with:
           usesh: true
-          prepare: pkg install shell/zsh runtime/python-311 || true
+          prepare: |
+            pkg install shell/zsh || true
+            pkg install runtime/python-311 || pkg install runtime/python-39 || true
           run: ${{ env.TESTS }}
 
       - name: OmniOS
@@ -209,7 +217,10 @@ jobs:
         uses: vmactions/omnios-vm@v1
         with:
           usesh: true
-          prepare: pkg install shell/zsh runtime/python-312 || true
+          prepare: |
+            pkg install ooce/shell/zsh || pkg install shell/zsh || true
+            pkg install runtime/python-313 || pkg install runtime/python-312 || pkg install runtime/python-311 || true
+            pkg install ooce/editor/gnu-sed || true
           run: ${{ env.TESTS }}
 
   # Windows: zsh under MSYS2 (Cygwin based). Experimental: zpty, man and
