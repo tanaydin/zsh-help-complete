@@ -816,6 +816,105 @@ check "cache list: lists the cached commands" $(( ${#${(M)out:#*zzcached*}} ))
 out=$(zcmd "zhc cache clear")
 check "cache clear: removes the cache" $(( ! $(ls $tmp/.cache/zsh-help-complete 2>/dev/null | wc -l) ))
 
+
+# Options that exclude each other: the names of one option, --X / --no-X,
+# and what a description says
+cat > $tmp/bin/fakeexcl <<'X'
+#!/bin/sh
+# handles --help
+cat <<H
+Usage: fakeexcl [options]
+  -v, --verbose   explain what is done
+  --color         colorize the output
+  --no-color      don't colorize the output
+  --fast          go fast; cannot be used with --safe
+  --safe          be safe
+H
+X
+chmod +x $tmp/bin/fakeexcl
+complete_line 1 'fakeexcl --verb'
+check "exclusions: --verbose alone completes" $(( ${out[(I)*fakeexcl --verbose*]} ))
+complete_line 1 'fakeexcl -v --verb'
+check "exclusions: after -v, --verbose (its other name) isn't offered" $(( ! ${out[(I)*fakeexcl -v --verbose*]} ))
+complete_line 1 'fakeexcl --color --no-c'
+check "exclusions: after --color, --no-color isn't offered" $(( ! ${out[(I)*fakeexcl --color --no-color*]} ))
+complete_line 1 'fakeexcl --safe --fa'
+check "exclusions: 'cannot be used with --safe' works both ways" $(( ! ${out[(I)*fakeexcl --safe --fast*]} ))
+complete_line 1 'fakeexcl --fa'
+check "exclusions: without --safe, --fast completes" $(( ${out[(I)*fakeexcl --fast*]} ))
+
+# tldr pages: options from a tldr client's cache, nothing run
+cat > $tmp/bin/fakeldr <<X
+#!/bin/sh
+touch $tmp/RAN_TLDR; echo "  --from-help"
+X
+chmod +x $tmp/bin/fakeldr
+mkdir -p $tmp/.cache/tealdeer/tldr-pages/pages.en/common
+cat > $tmp/.cache/tealdeer/tldr-pages/pages.en/common/fakeldr.md <<'X'
+# fakeldr
+
+> A fake tool.
+
+- [c]reate an archive:
+
+`fakeldr {{[-c|--create]}} --file {{path/to/archive}}`
+
+- Push it:
+
+`fakeldr push --force`
+X
+cat > $tmp/.cache/tealdeer/tldr-pages/pages.en/common/fakeldr-push.md <<'X'
+# fakeldr push
+
+- Push even if behind:
+
+`fakeldr push {{[-f|--force]}}`
+X
+nom="zstyle -d ':zhc:*' man"
+complete_line 1 'fakeldr --cr' 6 "$nom"
+[[ ! -e $tmp/RAN_TLDR && ${out[(I)*fakeldr --create*]} -gt 0 ]]
+check "tldr: options from the tldr page; the tool isn't run" $(( ! $? ))
+complete_line 1 'fakeldr -c --cr' 6 "$nom"
+check "tldr: {{[-c|--create]}} gives both names (after -c, no --create)" $(( ! ${out[(I)*fakeldr -c --create*]} ))
+complete_line 1 'fakeldr push --fo' 6 "$nom"
+[[ ! -e $tmp/RAN_TLDR && ${out[(I)*fakeldr push --force*]} -gt 0 ]]
+check "tldr: a subcommand's own page (fakeldr-push.md)" $(( ! $? ))
+complete_line 1 'fakeldr --cr' 6 "$nom; zstyle ':zhc:*' tldr no"
+check "tldr no: the page isn't read" $(( ! ${out[(I)*fakeldr --create*]} ))
+
+if (( mantests )); then
+  cat > $tmp/man/man1/fakeenv.1 <<'X'
+.TH FAKEENV 1
+.SH NAME
+fakeenv \- test program
+.SH OPTIONS
+.TP
+\fB\-\-quiet\fR
+say less
+.SH ENVIRONMENT
+.TP
+.B FAKEENV_HOME
+where fakeenv keeps its files
+.TP
+.B FAKEENV_DEBUG
+print debug output
+X
+  print -r -- "#!/bin/sh"$'\n'"touch $tmp/RAN_ENV" > $tmp/bin/fakeenv; chmod +x $tmp/bin/fakeenv
+  envm="export MANPATH=$tmp/man; $nom"
+  # Type the command, go back to the start of the line, type a name
+  zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_HO' 6 "$envm"
+  check "environment: FAKEENV_HO<Tab> fakeenv completes FAKEENV_HOME= from the man page" $(( ${out[(I)*FAKEENV_HOME=*]} ))
+  zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_HO' 6 "$envm; zstyle ':zhc:*' environment no"
+  check "environment no: variables aren't completed" $(( ! ${out[(I)*FAKEENV_HOME=*]} ))
+  complete_line 1 'fakeenv --qu' 6 "$envm"
+  for i in {1..30}; do [[ -e $tmp/.cache/zsh-help-complete/man%fakeenv.specs ]] && break; sleep 0.1; done
+  [[ ${out[(I)*fakeenv --quiet*]} -gt 0 && $(head -1 $tmp/.cache/zsh-help-complete/man%fakeenv.specs 2>/dev/null) == s1\|* ]]
+  check "specs: what is read from a man page is kept in <file>.specs" $(( ! $? ))
+  complete_line 1 'fakeenv --qu' 6 "$envm"
+  check "specs: a new shell completes from the .specs file" $(( ${out[(I)*fakeenv --quiet*]} ))
+else
+  print "skip - environment and .specs tests: man can't read the test's man pages"
+fi
 complete_line 1 'fakedanger --'
 [[ -e $tmp/RAN ]]; check "denylisted command is not run with --help" $?
 
