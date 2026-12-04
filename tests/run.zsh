@@ -869,6 +869,28 @@ complete_line 1 'fakeexcl --safe --fa'
 check "exclusions: 'cannot be used with --safe' works both ways" $(( ! ${out[(I)*fakeexcl --safe --fast*]} ))
 complete_line 1 'fakeexcl --fa'
 check "exclusions: without --safe, --fast completes" $(( ${out[(I)*fakeexcl --fast*]} ))
+# zstyle option-groups yes: the heading an option is under, in front of
+# its description
+cat > $tmp/bin/fakegrp <<'X'
+#!/bin/sh
+# handles --help
+cat <<H
+Usage: fakegrp [options]
+
+Output options:
+  --json            print JSON
+  --color WHEN      colorize the output
+Network options:
+  --proxy URL       use this proxy
+H
+X
+chmod +x $tmp/bin/fakegrp
+complete_line 1 'fakegrp --' 6 "zstyle ':zhc:*' option-groups yes"
+check "option-groups: (Output) and (Network) before the descriptions" \
+  $(( ${out[(I)*\(Output\) print JSON*]} && ${out[(I)*\(Output\) colorize*]} && ${out[(I)*\(Network\) use this proxy*]} ))
+complete_line 1 'fakegrp --'
+check "without option-groups the descriptions are as they are" $(( ${out[(I)*-- print JSON*]} && ! ${out[(I)*\(Output\)*]} ))
+
 # Deprecated and obsolete options are left out
 cat > $tmp/bin/fakedep <<'X'
 #!/bin/sh

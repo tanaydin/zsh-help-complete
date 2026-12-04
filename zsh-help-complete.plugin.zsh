@@ -25,6 +25,7 @@
 #   zstyle ':zhc:*' cache no                  # don't keep parsed help output and man pages in files
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
 #   zstyle ':zhc:*' max-desc 80                 # cut long descriptions (first sentence, 80 characters)
+#   zstyle ':zhc:*' option-groups yes           # put the heading an option is under before its description
 #   zstyle ':zhc:' history-files ~/.zsh_history   # what zhc warm reads (default: zsh, bash, fish)
 #   zstyle ':zhc:*' history-options no          # don't put the options used most first (default: 5)
 #   zstyle ':zhc:*' history-values no           # don't offer the values given to an option before first
@@ -98,6 +99,7 @@ _zhc_run() {
   # "--" as that value and offer nothing. There it is a plain option.
   (( _zhc_old_arguments )) \
     && REPLY=${REPLY//(#b)(--[[:alnum:]][[:alnum:]_-]#)\[=[^[:space:],]#/$match[1]}
+  zstyle -t ":zhc:cmd:${${1%% *}:t}" option-groups && _zhc_option_groups "$REPLY"
   print -r -- "$REPLY"
 }
 autoload -Uz is-at-least
@@ -2332,6 +2334,40 @@ _zhc_deprecated() {
   fi
 }
 
+# zstyle option-groups yes: REPLY = text $1 with each option's description
+# starting with the heading it is under ("Network options:" or a man page's
+# "   Network options": "--proxy  (Network) use this proxy"), and the
+# caller's assoc ogroup (if declared) = option name -> heading. Headings:
+# short lines, less indented than options, starting with a capital, not
+# ending in a period; "Options", "Description" and the like start no group.
+# Unchanged unless there are at least two groups.
+_zhc_option_groups() {
+  setopt localoptions extendedglob
+  local line grp ind rest op desc n
+  local -a out
+  local -A seen
+  local -i groups=0
+  for line in "${(@f)1}"; do
+    if [[ $line == (#b)([[:space:]](#c0,4))([A-Z][A-Za-z0-9 /,\&+-](#c1,40))(:|)[[:space:]]# && $match[2] != *.(#e) ]]; then
+      grp=${match[2]%%[[:space:]]#}
+      [[ $grp == (#i)((general |common |global |)(options|flags|arguments)|usage|description|synopsis|commands|subcommands|examples|environment|see also|name) ]] && grp=
+      grp=${grp% [Oo]ptions}
+      [[ -n $grp ]] && (( ! ${+seen[$grp]} )) && { seen[$grp]=1; (( groups++ )) }
+    elif [[ -n $grp && $line == [[:space:]]##-* ]]; then
+      ind=${(M)line##[[:space:]]#} rest=${line#$ind}
+      op=${rest%%  *} desc=${rest#$op}
+      if [[ -n ${desc//[[:space:]]/} ]]; then
+        line="$ind$op${(M)desc##[[:space:]]#}($grp) ${desc##[[:space:]]#}"
+      fi
+      if (( ${+parameters[ogroup]} )); then
+        _zhc_opt_names "${op%%[[:space:]]*}" && for n in $reply; do ogroup[$n]=$grp; done
+      fi
+    fi
+    out+=( "$line" )
+  done
+  (( groups >= 2 )) && REPLY=${(F)out} || { REPLY=$1; (( ${+parameters[ogroup]} )) && ogroup=() }
+}
+
 # zstyle max-desc N: the descriptions in the caller's sargs are cut to their
 # first sentence and to N characters ("…" marks a cut), for man pages whose
 # descriptions fill the screen.
@@ -2453,6 +2489,18 @@ _zhc_options() {
   # (after the specs are kept: changing the style needs no new parsing)
   local maxd
   zstyle -s $ctx max-desc maxd && [[ $maxd == <1-> ]] && _zhc_cut_descs $maxd
+  # zstyle option-groups yes: the heading an option is under, before its
+  # description (the help text gets it in _zhc_run)
+  if zstyle -t $ctx option-groups; then
+    local -A ogroup
+    local -i si
+    _zhc_option_groups "$text"
+    for (( si = 1; si <= $#sargs; si++ )); do
+      [[ $sargs[si] == (#b)((\([^\)]#\)|)(\*|))(-[^\[=+]#)((=|=-|+|)\[)(*) ]] || continue
+      [[ -n ${ogroup[$match[4]]} ]] || continue
+      sargs[si]="$match[1]$match[4]$match[5]($ogroup[$match[4]]) $match[7]"
+    done
+  fi
   # Deprecated and obsolete options are left out (zstyle deprecated show)
   local depv
   zstyle -s $ctx deprecated depv || depv=hide

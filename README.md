@@ -283,6 +283,11 @@ Likewise the values you gave an option before come first when completing
 its value (`--env <Tab>`: `staging production`), if the help shows it takes
 one; `zstyle ':zhc:*' history-values no` turns that off.
 
+With `zstyle ':zhc:*' option-groups yes`, each option's description starts
+with the heading it is under in the help or man page (`--proxy -- (Network)
+use this proxy` under "Network options:"), when there are at least two such
+headings. (zsh's option list has no group headings of its own here.)
+
 Options whose description says they are deprecated or obsolete
 ("(deprecated)", "is deprecated", "Obsolete.", "deprecated alias") aren't
 offered; "replaces the deprecated --foo" doesn't count against the option
