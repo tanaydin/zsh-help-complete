@@ -3,7 +3,7 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
-## Unreleased
+## 0.10.0 (2026-12-04)
 
 ### Added
 - **`zhc warm [N]`**: reads now the man pages (or fish files, tldr pages) of the N (50) commands used most in the zsh, bash and fish histories that have no completion of their own, and keeps them with what is parsed from them, so their first Tab is fast too. Nothing is run. `zstyle ':zhc:' history-files` sets the histories read.
