@@ -861,6 +861,25 @@ complete_line 1 'fakeexcl --safe --fa'
 check "exclusions: 'cannot be used with --safe' works both ways" $(( ! ${out[(I)*fakeexcl --safe --fast*]} ))
 complete_line 1 'fakeexcl --fa'
 check "exclusions: without --safe, --fast completes" $(( ${out[(I)*fakeexcl --fast*]} ))
+# Deprecated and obsolete options are left out
+cat > $tmp/bin/fakedep <<'X'
+#!/bin/sh
+# handles --help
+cat <<H
+Usage: fakedep [options]
+  --old             the old way (deprecated)
+  --legacy MODE     Obsolete. Use --new.
+  --new             This replaces the deprecated --old
+  --keep            keep it
+H
+X
+chmod +x $tmp/bin/fakedep
+complete_line 1 'fakedep --'
+check "deprecated: (deprecated) and Obsolete. are left out; 'replaces the deprecated' isn't" \
+  $(( ${out[(I)*--new*]} && ${out[(I)*--keep*]} && ! ${out[(I)*--legacy*]} && ! ${out[(I)*the old way*]} ))
+complete_line 1 'fakedep --' 6 "zstyle ':zhc:*' deprecated show"
+check "deprecated show: they are offered" $(( ${out[(I)*the old way*]} && ${out[(I)*--legacy*]} ))
+
 # The options used most (shell history) come first, only real ones
 print -rl -- ': 1:0;fakeexcl --fast' ': 2:0;fakeexcl --fast x' ': 3:0;fakeexcl --color' \
   ': 4:0;fakeexcl --fast=1' ': 5:0;fakeexcl --typo' > $tmp/.zsh_history

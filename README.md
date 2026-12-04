@@ -276,6 +276,11 @@ group of their own ("used most"), then all of them as usual. At most five,
 only options its help or man page has, and per subcommand (`git commit`).
 `zstyle ':zhc:*' history-options 3` changes how many, `no` turns it off.
 
+Options whose description says they are deprecated or obsolete
+("(deprecated)", "is deprecated", "Obsolete.", "deprecated alias") aren't
+offered; "replaces the deprecated --foo" doesn't count against the option
+saying it. `zstyle ':zhc:*' deprecated show` offers them again.
+
 Options that exclude each other aren't offered once one is on the line:
 the names of one option (`-v, --verbose`: after `-v`, `--verbose` isn't
 offered), `--X` and `--no-X`, and options whose description says so

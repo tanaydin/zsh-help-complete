@@ -27,6 +27,7 @@
 #   zstyle ':zhc:' history-files ~/.zsh_history   # what zhc warm reads (default: zsh, bash, fish)
 #   zstyle ':zhc:*' history-options no          # don't put the options used most first (default: 5)
 #   zstyle ':zhc:' warm-on-start 20           # zhc warm 20 in the background, once a day (default: off)
+#   zstyle ':zhc:*' deprecated show            # offer deprecated and obsolete options too (default: hide)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' fish no                   # don't read fish completion files (read after man pages)
@@ -2138,6 +2139,39 @@ _zhc_value_specs() {
   done
 }
 
+# reply = the names of the options text $1 says are deprecated or obsolete:
+# "(deprecated)", "is deprecated", "Obsolete.", "deprecated alias", "...
+# in favor of"; on the option's line or the more indented lines after it
+# (man pages). Not "replaces the deprecated --foo". Kept for the session
+# under the text's name $2.
+typeset -gA _zhc_dep_reply
+_zhc_deprecated() {
+  setopt localoptions extendedglob
+  if [[ -n $2 ]] && (( ${+_zhc_dep_reply[$2]} )); then
+    reply=( ${(ps:\0:)_zhc_dep_reply[$2]} ); return
+  fi
+  local line ind optpart
+  local -a cur all
+  local dep='(#i)(*(\(|[[:space:]]|(#s))(deprecated|obsolete)(\)|[.:;,!]|(#e)| alias| option| synonym| in favou#r| and will| since| for)*|*(is|are|now|been|considered) (deprecated|obsolete)*)'
+  for line in "${(@f)1}"; do
+    if [[ $line == (#b)([[:space:]]#)(-[[:alnum:]-][^[:space:]]#)* ]]; then
+      ind=${#match[1]}
+      optpart=${${line##[[:space:]]#}%%  *}
+      _zhc_opt_names "$optpart"; cur=( $reply )
+      [[ -n $cur && ${line#*$optpart} == ${~dep} ]] && { all+=( $cur ); cur=() }
+    elif (( $#cur )) && [[ $line == (#b)([[:space:]]#)[^[:space:]]* ]] && (( ${#match[1]} > ind )); then
+      [[ $line == ${~dep} ]] && { all+=( $cur ); cur=() }
+    else
+      cur=()
+    fi
+  done
+  reply=( ${(u)all} )
+  if [[ -n $2 ]]; then
+    _zhc_memo_full _zhc_dep_reply
+    _zhc_dep_reply[$2]=${(pj:\0:)reply}
+  fi
+}
+
 # zstyle max-desc N: the descriptions in the caller's sargs are cut to their
 # first sentence and to N characters ("…" marks a cut), for man pages whose
 # descriptions fill the screen.
@@ -2258,6 +2292,19 @@ _zhc_options() {
   # (after the specs are kept: changing the style needs no new parsing)
   local maxd
   zstyle -s $ctx max-desc maxd && [[ $maxd == <1-> ]] && _zhc_cut_descs $maxd
+  # Deprecated and obsolete options are left out (zstyle deprecated show)
+  local depv
+  zstyle -s $ctx deprecated depv || depv=hide
+  if [[ $depv != (show|yes|true|on|1) ]]; then
+    _zhc_deprecated "$text" "$tid"
+    if (( $#reply )); then
+
+      local dpat="(${(j:|:)${(@b)reply}})"
+      sargs=( ${sargs:#(\([^\)]#\)|)(\*|)${~dpat}(|=|=-|+|-)\[*} )
+      # (_arguments -i takes an array's name or "(pattern ...)")
+      iargs+=( -i "(${(j: :)${(@b)reply}})" )
+    fi
+  fi
 
   # Complete as if "cmd sub" were the command: _call_program evals the help
   # call, so it runs "cmd sub --help", and _arguments keeps a separate cache
