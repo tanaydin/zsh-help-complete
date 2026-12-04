@@ -351,7 +351,9 @@ RSYNC_RSH     -- This environment variable allows you to override the default sh
 ...
 ```
 
-`RSYNC_ICO<Tab>` becomes `RSYNC_ICONV=`. The value is completed by what
+With a subcommand after the command (`GIT_<Tab> git commit`), the
+variables of the subcommand's own man page (`git-commit`) are offered
+too. `RSYNC_ICO<Tab>` becomes `RSYNC_ICONV=`. The value is completed by what
 the name or description says it is: `RSYNC_RSH=<Tab>` (the shell used as
 the transport) completes commands, a `*_DIR` or `*_HOME` directories, and
 so do hosts, URLs (`*_PROXY`), users and files; anything else completes as

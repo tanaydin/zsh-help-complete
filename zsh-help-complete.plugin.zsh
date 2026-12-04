@@ -282,7 +282,9 @@ _zhc_man() {
       # (a page that lists only subcommands is of use too)
       local -a optlines=( ${(M)${(f)text}:#[[:space:]]#-*} )
       if (( ! $#optlines )); then
-        _zhc_commands "$text"; (( $#reply )) || text=
+        # (or only environment variables: a subcommand's page)
+        # (a command's own page without either is left to fish files etc.)
+        _zhc_commands "$text"; (( $#reply )) || { (( $# > 1 )) && _zhc_envvars "$text" && (( $#reply )) } || text=
       fi
       if [[ -n $cf ]] && _zhc_mkdir ${cf:h}; then
         print -r -- "$key"$'\n'"$text" >| $cf.$$ 2>/dev/null \
@@ -2120,15 +2122,42 @@ _zhc_fallback() {
 # file of the command after the current word (words[2]) describes. Runs
 # nothing. zstyle ':zhc:cmd:<command>' environment no turns it off.
 _zhc_env_names() {
-  local cmd=${(Q)words[2]} ctx v
+  local cmd=${(Q)words[2]}
+  _zhc_env_list $cmd "${(@Q)words[3,-1]}" || return 1
+  _describe -t environment-variables "environment variable of $cmd" reply -S= -q
+}
+
+# reply = NAME:description of the environment variables of command $1, with
+# the words after it in $2...: those of its man page, and of the pages of
+# the subcommands the next words name ("git commit": git-commit). Read
+# only, nothing is run.
+_zhc_env_list() {
+  setopt localoptions extendedglob
+  local cmd=$1 ctx v w
+  local -a all subs
+  local -A seen
+  local -i lvl
+  reply=()
   [[ -n $cmd && $cmd != */* ]] && (( $+commands[$cmd] )) || return 1
   ctx=":zhc:cmd:$cmd"
   zstyle -s $ctx enabled v || v=yes
   [[ $v == (yes|true|on|1) ]] && zstyle -T $ctx environment || return 1
-  _zhc_static $cmd || return 1
-  _zhc_envvars "$REPLY" "$_zhc_tid"
-  (( $#reply )) || return 1
-  _describe -t environment-variables "environment variable of $cmd" reply -S= -q
+  for w in "${(@)argv[2,3]}"; do
+    [[ $w == [[:alnum:]][[:alnum:]_.-]# ]] || break
+    subs+=( $w )
+  done
+  for (( lvl = 0; lvl <= $#subs; lvl++ )); do
+    _zhc_static $cmd ${subs[1,lvl]} || continue
+    # (a subcommand counts only with a man page of its own)
+    (( lvl )) && [[ $_zhc_static_src != "man page $cmd-${(j:-:)subs[1,lvl]}" ]] && continue
+    _zhc_envvars "$REPLY" "$_zhc_tid"
+    for w in $reply; do
+      (( ${+seen[${w%%:*}]} )) && continue
+      seen[${w%%:*}]=1; all+=( $w )
+    done
+  done
+  reply=( $all )
+  (( $#reply ))
 }
 
 # REPLY = completion function for the value of environment variable $1,
@@ -2160,22 +2189,19 @@ _zhc_env_kind() {
 # ("RSYNC_RSH=<Tab> rsync"): what its description in the command's man page
 # says it is; otherwise zsh's own _value.
 _zhc_value() {
+  setopt localoptions extendedglob
   local -a ws
-  local name=$compstate[parameter] cmd w ctx v desc
+  local name=$compstate[parameter] desc
+  local -i i
   if [[ $compstate[context] == value && $name == [A-Za-z_][A-Za-z0-9_]# ]]; then
     # the command: the first word after the assignments on the line
     ws=( ${(z)BUFFER} )
-    for w in $ws; do [[ $w == [A-Za-z_][A-Za-z0-9_]#=* ]] || { cmd=${(Q)w}; break }; done
-    if [[ -n $cmd && $cmd != */* ]] && (( $+commands[$cmd] )); then
-      ctx=":zhc:cmd:$cmd"
-      zstyle -s $ctx enabled v || v=yes
-      if [[ $v == (yes|true|on|1) ]] && zstyle -T $ctx environment && _zhc_static $cmd; then
-        _zhc_envvars "$REPLY" "$_zhc_tid"
-        desc=${(M)reply:#$name:*}
-        if [[ -n $desc ]]; then
-          _zhc_env_kind $name "${desc#*:}"
-          [[ -n $REPLY ]] && { ${=REPLY}; return }
-        fi
+    for (( i = 1; i <= $#ws; i++ )); do [[ $ws[i] == [A-Za-z_][A-Za-z0-9_]#=* ]] || break; done
+    if (( i <= $#ws )) && _zhc_env_list "${(@Q)ws[i,-1]}"; then
+      desc=${(M)reply:#$name:*}
+      if [[ -n $desc ]]; then
+        _zhc_env_kind $name "${desc#*:}"
+        [[ -n $REPLY ]] && { ${=REPLY}; return }
       fi
     fi
   fi

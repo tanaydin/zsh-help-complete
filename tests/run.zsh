@@ -906,6 +906,19 @@ X
   check "environment: FAKEENV_HO<Tab> fakeenv completes FAKEENV_HOME= from the man page" $(( ${out[(I)*FAKEENV_HOME=*]} ))
   zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_HO' 6 "$envm; zstyle ':zhc:*' environment no"
   check "environment no: variables aren't completed" $(( ! ${out[(I)*FAKEENV_HOME=*]} ))
+  cat > $tmp/man/man1/fakeenv-sub.1 <<'X'
+.TH FAKEENV-SUB 1
+.SH NAME
+fakeenv-sub \- a subcommand
+.SH ENVIRONMENT
+.TP
+.B FAKEENV_SUBVAR
+only for the subcommand
+X
+  zterm=xterm complete_line 1 $' fakeenv sub\C-aFAKEENV_SU' 6 "$envm"
+  check "environment: a subcommand's man page (fakeenv sub: fakeenv-sub) adds its variables" $(( ${out[(I)*FAKEENV_SUBVAR=*]} ))
+  zterm=xterm complete_line 1 $' fakeenv other\C-aFAKEENV_SU' 6 "$envm"
+  check "environment: a word without a man page of its own adds nothing" $(( ! ${out[(I)*FAKEENV_SUBVAR*]} ))
   zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_HOME=a' 6 "$envm"
   check "environment: FAKEENV_HOME=a<Tab> (where it keeps its files) completes directories only" $(( ${out[(I)*FAKEENV_HOME=adir/*]} ))
   complete_line 1 'fakeenv --qu' 6 "$envm"
