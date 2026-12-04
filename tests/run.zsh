@@ -1015,6 +1015,23 @@ X
 else
   print "skip - environment and .specs tests: man can't read the test's man pages"
 fi
+# zhc setup: answers by number (Enter keeps the current one), written as
+# zstyle lines to the config file, read when the plugin is loaded
+cfg=$tmp/.config/zsh-help-complete/config.zsh
+out=$(print -l 2 2 '' 2 2 '' '' '' '' '' | zcmd "zhc setup")
+[[ -r $cfg && "$(<$cfg)" == *"man yes"*"ask no"*"history-options 3"*"warm-on-start 20"* && "$(<$cfg)" != *sandbox* ]]
+check "setup: the answers are written as zstyle lines (defaults left out)" $(( ! $? ))
+out=$(zcmd 'zstyle -s ":zhc:cmd:x" man v; print -r -- "man=$v"')
+check "setup: a new shell reads them" $(( ${#${(M)out:#*man=yes*}} ))
+out=$(print -l '' '' '' '' '' '' '' '' '' '' | zcmd "zhc setup")
+[[ $out == *"run their --help to read their options (sandboxed, asking first)  *"* && "$(<$cfg)" == *"man yes"*"warm-on-start 20"* ]]
+check "setup: the current answers are marked and kept with Enter" $(( ! $? ))
+out=$(print -l 1 '' '' '' '' '' '' '' | zcmd "zhc setup")
+[[ $out != *"Before running a program"* && "$(<$cfg)" != *"man "* && "$(<$cfg)" != *"ask no"* ]]
+check "setup: with man only, ask and sandbox aren't asked (nor kept)" $(( ! $? ))
+zcmd "zhc setup reset" >/dev/null
+[[ ! -e $cfg ]]; check "setup reset: removes the file" $(( ! $? ))
+
 complete_line 1 'fakedanger --'
 [[ -e $tmp/RAN ]]; check "denylisted command is not run with --help" $?
 

@@ -476,6 +476,16 @@ echo "source ~/.zsh/zsh-help-complete/zsh-help-complete.plugin.zsh" >> ~/.zshrc
 
 ## Settings
 
+`zhc setup` asks about the main settings one by one (answer with a number;
+Enter keeps the current answer, marked `*`): whether programs may be run,
+asking first and the sandbox, the options used most, reading man pages when
+a shell starts, deprecated options, long descriptions, environment
+variables, fish files and tldr pages. The answers are written as zstyle
+lines to `~/.config/zsh-help-complete/config.zsh`, which the plugin reads
+when it is loaded, and apply at once; zstyle lines in `~/.zshrc` after the
+plugin still win. `zhc setup reset` removes the file.
+
+All settings can also be set by hand with zstyle.
 The context is `:zhc:cmd:<command name>`: `:zhc:*` applies to every command,
 `:zhc:cmd:mytool` to one.
 

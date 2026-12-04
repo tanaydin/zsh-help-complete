@@ -7,7 +7,8 @@
 #
 # Commands may be in PATH or given as a path to an executable (./script.py).
 #
-# Settings (via zstyle, before or after sourcing). The context is
+# Settings: zhc setup asks about the main ones and keeps the answers in
+# ~/.config/zsh-help-complete/config.zsh. All of them via zstyle, before or after sourcing. The context is
 # ':zhc:cmd:<command name>', so ':zhc:*' applies to all and
 # ':zhc:cmd:mytool' to one command:
 #   zstyle ':zhc:*' timeout 5                 # seconds allowed per help call (default 5)
@@ -50,6 +51,11 @@
 # against it, offering to turn them off (zhc fixes [list|clear]).
 
 (( $+functions[compdef] )) || { print -u2 "zsh-help-complete: compinit is required"; return 1 }
+
+# The settings zhc setup wrote (zstyle lines), read first: zstyle lines in
+# ~/.zshrc after the plugin is loaded still win
+[[ -r ${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete/config.zsh ]] \
+  && source ${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete/config.zsh
 
 # Where the plugin was loaded from, each time (zhc doctor points out a second
 # copy, or the same one loaded twice)
@@ -1432,6 +1438,72 @@ _zhc_warm() {
   print -r -- "warm: $found of the $done most used commands without a completion of their own have a man page, fish file or tldr page; read and kept"
 }
 
+# zhc setup: a few questions about the main settings, answered with a
+# number (Enter keeps the current one, marked *); the answers are written as
+# zstyle lines to ~/.config/zsh-help-complete/config.zsh, which the plugin
+# reads when it is loaded, and apply at once. zhc setup reset removes it.
+# Questions: [context, style, question, value:label...]; the value "-" is
+# the default (no line written).
+_zhc_setup() {
+  setopt localoptions extendedglob
+  local f=${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete/config.zsh
+  if [[ $1 == reset ]]; then
+    command rm -f -- $f && print -r -- "removed $f (new shells use the defaults and your ~/.zshrc)"
+    return
+  fi
+  [[ -z $1 ]] || { print -u2 "usage: zhc setup [reset]"; return 2 }
+  local -a lines q
+  local mode=only ans ctx style cur v mark
+  local -i i k sel
+  print -r -- "zsh-help-complete setup: Enter keeps the current answer (*)."
+  local -a qs=(
+    "man|:zhc:*|Commands without a man page, fish file or tldr page:|-:complete nothing for them; never run a program (default)|yes:run their --help to read their options (sandboxed, asking first)|no:always run --help, even with a man page"
+    "ask|:zhc:*|Before running a program's --help for the first time:|-:ask (default)|no:don't ask"
+    "sandbox|:zhc:*|Run --help in a sandbox (read-only, no network)?|-:yes (default; nothing is run without one)|no:no, run it as it is"
+    "history-options|:zhc:*|Options you use most (from your shell histories) first:|-:the 5 used most (default)|3:the 3 used most|no:no"
+    "warm-on-start|:zhc:|Read the man pages of the commands you use most when a shell starts:|-:no (default)|20:the 20 used most, in the background, once a day|50:the 50 used most, in the background, once a day"
+    "deprecated|:zhc:*|Deprecated and obsolete options:|-:leave them out (default)|show:offer them too"
+    "max-desc|:zhc:*|Long descriptions:|-:show them whole (default)|80:cut to the first sentence and 80 characters|120:cut to the first sentence and 120 characters"
+    "environment|:zhc:*|Environment variables before a command (RSYNC_<Tab> rsync):|-:complete them (default)|no:don't"
+    "fish|:zhc:*|fish completion files:|-:read them (default)|no:don't"
+    "tldr|:zhc:*|tldr pages (from a tldr client's cache):|-:read them (default)|no:don't"
+  )
+  for v in $qs; do
+    q=( "${(@s:|:)v}" ); style=$q[1] ctx=$q[2]
+    # (asking and the sandbox matter only when programs may be run)
+    [[ $style == (ask|sandbox) && $mode == only ]] && continue
+    zstyle -s $ctx $style cur || cur=-
+    print -rl -- "" "$q[3]"
+    sel=0
+    for (( i = 4; i <= $#q; i++ )); do
+      k=$(( i - 3 ))
+      mark=
+      [[ ${q[i]%%:*} == $cur ]] && sel=$k mark='  *'
+      print -r -- "  $k) ${q[i]#*:}$mark"
+    done
+    (( sel )) || sel=1
+    while true; do
+      print -rn -- "choice [$sel]: "
+      read -r ans || ans=
+      [[ -z $ans ]] && ans=$sel
+      [[ $ans == <1-> ]] && (( ans <= $#q - 3 )) && break
+      print -r -- "  a number from 1 to $(( $#q - 3 ))"
+    done
+    v=${q[ans + 3]%%:*}
+    [[ $style == man ]] && mode=${${v:#-}:-only}
+    [[ $v == - ]] || lines+=( "zstyle ${(q)ctx} $style ${(q)v}" )
+  done
+  _zhc_mkdir ${f:h} || { print -u2 "zhc: can't write $f"; return 1 }
+  { print -r -- "# Written by zhc setup ($(date +%F)); zhc setup changes it, zhc setup reset removes it"
+    print -rl -- $lines } >| $f
+  # now, in this shell too: the styles asked about as the file says
+  for v in $qs; do q=( "${(@s:|:)v}" ); zstyle -d $q[2] $q[1]; done
+  source $f
+  print -rl -- "" "Written to $f (read when the plugin is loaded):"
+  (( $#lines )) && print -rl -- "  "$^lines || print -r -- "  (all defaults)"
+  print -r -- "zstyle lines in your ~/.zshrc after the plugin is loaded still win."
+}
+
 # zhc stats: what is in the cache (man pages, help output, parsed .specs,
 # their size), the answers given, and what this shell has read from where.
 _zhc_stats() {
@@ -1498,6 +1570,8 @@ zhc() {
       _zhc_stats ;;
     warm)
       _zhc_warm "$@" ;;
+    setup)
+      _zhc_setup "$@" ;;
     cache)
       zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
       dir=${~dir}
@@ -1544,7 +1618,7 @@ zhc() {
     *)
       print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc list  |  zhc explain <command> [subcommand...]"
       print -u2 "       zhc install-completion <command>  |  zhc generate [--print] <command>"
-      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor  |  zhc stats  |  zhc warm [N]  |  zhc fixes [list|clear]"
+      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor  |  zhc stats  |  zhc warm [N]  |  zhc setup [reset]  |  zhc fixes [list|clear]"
       return 2 ;;
   esac
 }
@@ -2551,6 +2625,7 @@ _zhc_zhc() {
     'doctor:show what the plugin can use here, and conflicts to turn off'
     'stats:show what is cached, the answers given and what this shell read'
     'warm:read now the man pages of the commands used most (from the shell histories)'
+    'setup:answer a few questions to set the main settings'
     'fixes:list or clear the conflicts turned off with zhc doctor'
   )
   if (( CURRENT == 2 )); then
@@ -2576,6 +2651,8 @@ _zhc_zhc() {
     (fixes)
       (( CURRENT == 3 )) && compadd list clear ;;
     (stats|warm) ;;
+    (setup)
+      (( CURRENT == 3 )) && compadd reset ;;
     (cache)
       local -a cacts=(
         'list:list the cached commands'
