@@ -3,7 +3,7 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
-## Unreleased
+## 0.12.0 (2026-12-04)
 
 ### Added
 - **`zhc setup`**: a few questions about the main settings (whether programs may be run, the sandbox, the options used most, reading man pages at start, deprecated options, long descriptions, environment variables, fish and tldr), answered by number; the answers are kept as zstyle lines in `~/.config/zsh-help-complete/config.zsh`, read when the plugin is loaded. `zhc setup reset` removes them.
