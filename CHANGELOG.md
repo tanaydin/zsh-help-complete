@@ -11,6 +11,9 @@ All notable changes, newest first. The same notes are on the
 - **`zstyle ':zhc:*' max-desc N`** cuts long descriptions (man pages such as bwrap's fill the screen) to their first sentence and N characters. Off by default.
 - **`zhc stats`**: what is in the cache (man pages, help output, parsed `.specs`) and its size, the answers given, and how many man pages, fish files and tldr pages this shell has read.
 
+### Removed
+- `tests/corpus` (the help output of 14 tools and what completing them must give) and the benchmark that read it.
+
 ## 0.8.0 (2026-12-04)
 
 ### Added

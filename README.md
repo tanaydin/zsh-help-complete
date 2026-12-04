@@ -540,16 +540,6 @@ names, `--X`/`--no-X`, "cannot be used with"), tldr pages (both names of
 variables from a man page's ENVIRONMENT section, a hanging `--help`, the
 denylist, and the fallback to file completion.
 
-`tests/corpus` holds the real help output of common tools (GNU ls and tar,
-ugrep, curl, wget, rsync, jq, ripgrep, Python's argparse, pip, uv, cargo,
-gh, docker) with what completing them must give, so a change in parsing
-shows up on real formats, not only on the fake commands. To add a tool, put
-its output in `tests/corpus/<tool>.txt` and a line in `tests/corpus/expect`.
-
-`zsh -f tests/bench.zsh` times reading each corpus text (what the first Tab
-does) and a later Tab (from the session memo). CI runs it after the tests
-on Ubuntu and macOS and warns when the corpus takes more than 4 s in all.
-
 CI runs them on Ubuntu and macOS; in containers on Debian, Ubuntu 22.04
 (zsh 5.8), Fedora, Arch, openSUSE Tumbleweed and Alpine (busybox, mandoc); in
 VMs on FreeBSD, OpenBSD, NetBSD and DragonFly BSD; and, experimentally, on
