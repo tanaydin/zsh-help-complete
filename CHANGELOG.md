@@ -6,6 +6,7 @@ All notable changes, newest first. The same notes are on the
 ## Unreleased
 
 ### Added
+- **`zhc warm [N]`**: reads now the man pages (or fish files, tldr pages) of the N (50) commands used most in the zsh, bash and fish histories that have no completion of their own, and keeps them with what is parsed from them, so their first Tab is fast too. Nothing is run. `zstyle ':zhc:' history-files` sets the histories read.
 - **What a value is, from the description**: `--cache STRING  Directory to keep downloads in` completes directories; likewise hosts, URLs, users, ports and files, from the first words of the description, when the value's name says nothing and isn't a number, size, mode or the like.
 
 ## 0.9.0 (2026-12-04)

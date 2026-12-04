@@ -24,6 +24,7 @@
 #   zstyle ':zhc:*' cache no                  # don't keep parsed help output and man pages in files
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
 #   zstyle ':zhc:*' max-desc 80                 # cut long descriptions (first sentence, 80 characters)
+#   zstyle ':zhc:' history-files ~/.zsh_history   # what zhc warm reads (default: zsh, bash, fish)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' fish no                   # don't read fish completion files (read after man pages)
@@ -1266,6 +1267,77 @@ _zhc_conflicts() {
 # zhc allow|deny|forget <command>...  zhc list  zhc cache [list|prune|clear]
 # zhc explain <command> [subcommand...]  zhc install-completion <command>
 # zhc generate [--print] <command>  zhc doctor
+# reply = the commands in the shell histories (zsh: $HISTFILE or
+# ~/.zsh_history; bash: $HISTFILE_BASH or ~/.bash_history; fish:
+# fish_history), most used first: each line's first word after "sudo",
+# "env", "time" and the like and VAR=value assignments. zstyle history-files
+# replaces the list. Only read, here.
+_zhc_history_cmds() {
+  setopt localoptions extendedglob
+  local f line w
+  local -a files words
+  local -A n
+  if ! zstyle -a ':zhc:' history-files files; then
+    files=( ${HISTFILE:-$HOME/.zsh_history} ${HISTFILE_BASH:-$HOME/.bash_history}
+            ${XDG_DATA_HOME:-$HOME/.local/share}/fish/fish_history )
+  fi
+  for f in ${(u)~files}; do
+    [[ -r $f && -f $f ]] || continue
+    # (zsh writes "metafied" bytes; a line that isn't text is skipped)
+    for line in "${(@f)$(<$f)}"; do
+      case $line in
+        (\#[0-9]*) continue ;;                 # bash timestamps
+        (": "<->:<->\;*) line=${line#*\;} ;;   # zsh extended history
+        ("- cmd: "*) line=${line#- cmd: } ;;   # fish
+        ("  "*|"- "*) continue ;;              # fish's other fields
+      esac
+      words=( ${=line} )
+      while (( $#words )) && [[ $words[1] == ([A-Za-z_][A-Za-z0-9_]#=*|sudo|doas|env|time|nohup|nice|command|exec|builtin|noglob|-*) ]]; do
+        shift words
+      done
+      w=${words[1]}
+      [[ $w == [[:alnum:]][[:alnum:]_.+-]# ]] || continue
+      (( n[$w]++ ))
+    done
+  done
+  reply=( ${(k)n} )
+  # most used first, then by name
+  reply=( ${${(On)${(@)reply/(#m)*/${(l:8::0:)n[$MATCH]} $MATCH}}#* } )
+}
+
+# zhc warm [N]: read now what the first Tab would read, for the N (50)
+# commands of the shell histories used most that have no completion of their
+# own: their man page, fish file or tldr page, kept in the cache with what is
+# parsed from it (.specs). Nothing is run, whatever the man style.
+_zhc_warm() {
+  setopt localoptions extendedglob
+  local -i max=${1:-50} done=0 found=0
+  local c text tid tfile tkey v
+  local -a sargs vargs
+  [[ $max == <1-> ]] || { print -u2 "usage: zhc warm [N]"; return 2 }
+  _zhc_history_cmds
+  for c in $reply; do
+    (( done >= max )) && break
+    (( $+commands[$c] )) || continue
+    [[ -z ${_comps[$c]} || ${_comps[$c]} == _zhc_default ]] || continue
+    zstyle -s ":zhc:cmd:$c" enabled v || v=yes
+    [[ $v == (yes|true|on|1) ]] || continue
+    (( done++ ))
+    _zhc_static $c || continue
+    text=$REPLY tid=$_zhc_tid tfile=$_zhc_tfile tkey=$_zhc_tkey
+    (( found++ ))
+    _zhc_specs_load "$tid" "$tfile" "$tkey" && continue
+    if [[ -n $tid ]] && (( ! ${+_zhc_vs_sargs[$tid]} )); then
+      sargs=() vargs=()
+      _zhc_value_specs "$text"
+      _zhc_memo_full _zhc_vs_sargs _zhc_vs_vargs
+      _zhc_vs_sargs[$tid]=${(pj:\0:)sargs} _zhc_vs_vargs[$tid]=${(pj:\0:)vargs}
+    fi
+    _zhc_specs_save "$text" "$tid" "$tfile" "$tkey"
+  done
+  print -r -- "warm: $found of the $done most used commands without a completion of their own have a man page, fish file or tldr page; read and kept"
+}
+
 # zhc stats: what is in the cache (man pages, help output, parsed .specs,
 # their size), the answers given, and what this shell has read from where.
 _zhc_stats() {
@@ -1330,6 +1402,8 @@ zhc() {
       _zhc_doctor ;;
     stats)
       _zhc_stats ;;
+    warm)
+      _zhc_warm "$@" ;;
     cache)
       zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
       dir=${~dir}
@@ -1376,7 +1450,7 @@ zhc() {
     *)
       print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc list  |  zhc explain <command> [subcommand...]"
       print -u2 "       zhc install-completion <command>  |  zhc generate [--print] <command>"
-      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor  |  zhc stats  |  zhc fixes [list|clear]"
+      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor  |  zhc stats  |  zhc warm [N]  |  zhc fixes [list|clear]"
       return 2 ;;
   esac
 }
@@ -2324,6 +2398,7 @@ _zhc_zhc() {
     'cache:list, prune or clear the cache'
     'doctor:show what the plugin can use here, and conflicts to turn off'
     'stats:show what is cached, the answers given and what this shell read'
+    'warm:read now the man pages of the commands used most (from the shell histories)'
     'fixes:list or clear the conflicts turned off with zhc doctor'
   )
   if (( CURRENT == 2 )); then
@@ -2348,7 +2423,7 @@ _zhc_zhc() {
       fi ;;
     (fixes)
       (( CURRENT == 3 )) && compadd list clear ;;
-    (stats) ;;
+    (stats|warm) ;;
     (cache)
       local -a cacts=(
         'list:list the cached commands'

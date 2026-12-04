@@ -155,7 +155,16 @@ zhc install-completion mytool # install mytool's own zsh completion (see below)
 zhc generate mytool           # write a zsh completion from what is read (see below)
 zhc doctor                    # what the plugin can use here: zsh, man, sandbox, fish, ...
 zhc stats                     # what is cached and how big, the answers, what this shell read
+zhc warm [N]                  # read now the man pages of the N (50) commands used most
 ```
+
+`zhc warm` takes the commands you use most from the shell histories (zsh,
+bash and fish: `$HISTFILE` or `~/.zsh_history`, `~/.bash_history`,
+`fish_history`), and for those without a completion of their own reads
+their man page, fish file or tldr page now and keeps it in the cache with
+what is parsed from it, so even their first Tab is fast. Nothing is run
+and the histories are only read. `zstyle ':zhc:' history-files ...` sets
+which files are read.
 
 `zhc doctor` also points out other completion settings that hide or slow
 down the plugin, and how to turn each off (it changes nothing itself): the

@@ -789,6 +789,19 @@ out=$(zcmd "zhc stats")
 [[ $out == *"cache:        $tmp/.cache/zsh-help-complete"* && $out == *"man pages:    "<1->* \
    && $out == *"size:         "<1->" KB"* && $out == *"answers:      "<->" allowed, "<->" denied"* && $out == *"this shell:"* ]]
 check "stats: cache counts and size, answers, this shell" $(( ! $? ))
+# The shell histories: zsh (extended), bash (with timestamps) and fish
+print -rl -- ': 1700000000:0;fakeman --from-man' ': 1700000001:0;sudo fakeman sub' 'FOO=1 fakeenv' > $tmp/.zsh_history
+print -rl -- '#1700000000' 'fakeman' 'env A=b fakeenv -x' 'time fakeman' > $tmp/.bash_history
+mkdir -p $tmp/.local/share/fish
+print -rl -- '- cmd: fakeman --level 2' '  when: 1700000000' '- cmd: zzunknown' > $tmp/.local/share/fish/fish_history
+out=$(zcmd '_zhc_history_cmds; print -r -- "${(j: :)reply}"')
+check "history: commands of zsh, bash and fish histories, most used first" $(( ${#${(M)out:#fakeman fakeenv zzunknown}} ))
+command rm -f $tmp/.cache/zsh-help-complete/man%fakeman* $tmp/RAN_MAN
+if (( mantests )); then
+  out=$(zcmd "zhc warm 5")
+  [[ $out == *"warm: "<1->" of the "<1->* && -e $tmp/.cache/zsh-help-complete/man%fakeman.specs && ! -e $tmp/RAN_MAN ]]
+  check "warm: the man pages of the commands used most are read and parsed; nothing is run" $(( ! $? ))
+fi
 out=$(zcmd "zhc cache clear")
 check "cache clear: removes the cache" $(( ! $(ls $tmp/.cache/zsh-help-complete 2>/dev/null | wc -l) ))
 
