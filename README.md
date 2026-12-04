@@ -351,7 +351,11 @@ RSYNC_RSH     -- This environment variable allows you to override the default sh
 ...
 ```
 
-`RSYNC_ICO<Tab>` becomes `RSYNC_ICONV=`. Only names that no command matched
+`RSYNC_ICO<Tab>` becomes `RSYNC_ICONV=`. The value is completed by what
+the name or description says it is: `RSYNC_RSH=<Tab>` (the shell used as
+the transport) completes commands, a `*_DIR` or `*_HOME` directories, and
+so do hosts, URLs (`*_PROXY`), users and files; anything else completes as
+zsh does on its own. Only names that no command matched
 are offered, and only from man pages and fish files: nothing is run.
 `zhc explain` lists them too; `zstyle ':zhc:*' environment no` turns it off.
 

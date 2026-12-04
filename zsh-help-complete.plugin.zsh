@@ -2131,6 +2131,58 @@ _zhc_env_names() {
   _describe -t environment-variables "environment variable of $cmd" reply -S= -q
 }
 
+# REPLY = completion function for the value of environment variable $1,
+# described as $2: from its name's last part (FOO_DIR, FOO_HOME, FOO_RSH,
+# FOO_HOST) or its description ("directory", "command", "host", "URL",
+# "file"); empty when neither says.
+_zhc_env_kind() {
+  setopt localoptions extendedglob
+  local w=${(L)${1##*_}} d=" ${(L)2} "
+  REPLY=
+  case $w in
+    (home|*dir|*dirs|tmp|tmpdir|cache|root) REPLY='_files -/' ;;
+    (rsh|ssh|shell|editor|visual|pager|cmd|command|program|prog|browser) REPLY='_command_names -e' ;;
+    (proxy) REPLY=_urls ;;
+  esac
+  [[ -z $REPLY ]] && { _zhc_kind $w; [[ $REPLY == _ports ]] && REPLY= }
+  [[ -n $REPLY ]] && return
+  case $d in
+    (*[^a-z](directory|folder)[^a-z]*) REPLY='_files -/' ;;
+    (*[^a-z](command|program|shell|editor|pager)[^a-z]*) REPLY='_command_names -e' ;;
+    (*[^a-z](url|proxy)[^a-z]*) REPLY=_urls ;;
+    (*[^a-z](host|hostname|server)[^a-z]*) REPLY=_hosts ;;
+    (*[^a-z](user|username)[^a-z]*) REPLY=_users ;;
+    (*[^a-z](file|path|filename)[^a-z]*) REPLY=_files ;;
+  esac
+}
+
+# The value of an environment variable typed before a command
+# ("RSYNC_RSH=<Tab> rsync"): what its description in the command's man page
+# says it is; otherwise zsh's own _value.
+_zhc_value() {
+  local -a ws
+  local name=$compstate[parameter] cmd w ctx v desc
+  if [[ $compstate[context] == value && $name == [A-Za-z_][A-Za-z0-9_]# ]]; then
+    # the command: the first word after the assignments on the line
+    ws=( ${(z)BUFFER} )
+    for w in $ws; do [[ $w == [A-Za-z_][A-Za-z0-9_]#=* ]] || { cmd=${(Q)w}; break }; done
+    if [[ -n $cmd && $cmd != */* ]] && (( $+commands[$cmd] )); then
+      ctx=":zhc:cmd:$cmd"
+      zstyle -s $ctx enabled v || v=yes
+      if [[ $v == (yes|true|on|1) ]] && zstyle -T $ctx environment && _zhc_static $cmd; then
+        _zhc_envvars "$REPLY" "$_zhc_tid"
+        desc=${(M)reply:#$name:*}
+        if [[ -n $desc ]]; then
+          _zhc_env_kind $name "${desc#*:}"
+          [[ -n $REPLY ]] && { ${=REPLY}; return }
+        fi
+      fi
+    fi
+  fi
+  _value "$@"
+}
+compdef _zhc_value -value-,-default-,-default-
+
 # _arguments runs --help through _call_program with the "options" tag; a
 # command style starting with '-' is prepended to the original command.
 zstyle ':completion:*:*:*:options' command '-_zhc_run'

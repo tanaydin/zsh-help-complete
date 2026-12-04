@@ -906,6 +906,8 @@ X
   check "environment: FAKEENV_HO<Tab> fakeenv completes FAKEENV_HOME= from the man page" $(( ${out[(I)*FAKEENV_HOME=*]} ))
   zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_HO' 6 "$envm; zstyle ':zhc:*' environment no"
   check "environment no: variables aren't completed" $(( ! ${out[(I)*FAKEENV_HOME=*]} ))
+  zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_HOME=a' 6 "$envm"
+  check "environment: FAKEENV_HOME=a<Tab> (where it keeps its files) completes directories only" $(( ${out[(I)*FAKEENV_HOME=adir/*]} ))
   complete_line 1 'fakeenv --qu' 6 "$envm"
   for i in {1..30}; do [[ -e $tmp/.cache/zsh-help-complete/man%fakeenv.specs ]] && break; sleep 0.1; done
   [[ ${out[(I)*fakeenv --quiet*]} -gt 0 && $(head -1 $tmp/.cache/zsh-help-complete/man%fakeenv.specs 2>/dev/null) == s1\|* ]]
