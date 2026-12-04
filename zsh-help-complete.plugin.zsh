@@ -26,6 +26,7 @@
 #   zstyle ':zhc:*' max-desc 80                 # cut long descriptions (first sentence, 80 characters)
 #   zstyle ':zhc:' history-files ~/.zsh_history   # what zhc warm reads (default: zsh, bash, fish)
 #   zstyle ':zhc:*' history-options no          # don't put the options used most first (default: 5)
+#   zstyle ':zhc:' warm-on-start 20           # zhc warm 20 in the background, once a day (default: off)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' fish no                   # don't read fish completion files (read after man pages)
@@ -1200,6 +1201,23 @@ _zhc_fixes_hook() {
 }
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _zhc_fixes_hook
+
+# zstyle warm-on-start N: before the first prompt, zhc warm N in the
+# background, silently, at most once a day (the cache's .warm file says
+# when it last did). Off by default. Nothing is run but zsh and man.
+_zhc_warm_hook() {
+  setopt localoptions extendedglob
+  add-zsh-hook -d precmd _zhc_warm_hook
+  local n dir
+  zstyle -s ':zhc:' warm-on-start n && [[ $n == <1-> ]] || return 0
+  zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
+  dir=${~dir}
+  [[ -n $dir/.warm(#qNmh-24) ]] && return 0
+  _zhc_mkdir $dir && : >| $dir/.warm 2>/dev/null
+  ( _zhc_warm $n >/dev/null 2>&1 &! )
+  return 0
+}
+add-zsh-hook precmd _zhc_warm_hook
 
 # Other completion settings that work against this plugin, for zhc doctor:
 # reply gets, for each, a line saying what it is and one saying how to turn

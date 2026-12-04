@@ -801,6 +801,17 @@ if (( mantests )); then
   out=$(zcmd "zhc warm 5")
   [[ $out == *"warm: "<1->" of the "<1->* && -e $tmp/.cache/zsh-help-complete/man%fakeman.specs && ! -e $tmp/RAN_MAN ]]
   check "warm: the man pages of the commands used most are read and parsed; nothing is run" $(( ! $? ))
+  # warm-on-start: before the first prompt, in the background, once a day
+  command rm -f $tmp/.cache/zsh-help-complete/man%fakeman* $tmp/.cache/zsh-help-complete/.warm
+  znotab=1 complete_line 1 'true' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man; zstyle ':zhc:' warm-on-start 5; add-zsh-hook precmd _zhc_warm_hook"
+  for i in {1..50}; do [[ -e $tmp/.cache/zsh-help-complete/man%fakeman.specs ]] && break; sleep 0.1; done
+  [[ -e $tmp/.cache/zsh-help-complete/man%fakeman.specs && -e $tmp/.cache/zsh-help-complete/.warm && ! -e $tmp/RAN_MAN ]]
+  check "warm-on-start: the commands used most are read in the background before the first prompt" $(( ! $? ))
+  command rm -f $tmp/.cache/zsh-help-complete/man%fakeman*(N)
+  znotab=1 complete_line 1 'true' 6 "export MANPATH=$tmp/man; zstyle -d ':zhc:*' man; zstyle ':zhc:' warm-on-start 5; add-zsh-hook precmd _zhc_warm_hook"
+  sleep 1
+  g=( $tmp/.cache/zsh-help-complete/man%fakeman*(N) )
+  check "warm-on-start: not again the same day" $(( ! $#g ))
 fi
 out=$(zcmd "zhc cache clear")
 check "cache clear: removes the cache" $(( ! $(ls $tmp/.cache/zsh-help-complete 2>/dev/null | wc -l) ))

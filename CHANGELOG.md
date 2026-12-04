@@ -6,6 +6,7 @@ All notable changes, newest first. The same notes are on the
 ## Unreleased
 
 ### Added
+- **`zstyle ':zhc:' warm-on-start N`**: `zhc warm N` by itself, in the background before the first prompt, at most once a day. Off by default.
 - **The options you use most come first**: `rsync -<Tab>` lists, as a group of their own, the options the zsh, bash and fish histories show you use most with it (per subcommand too: `git commit -<Tab>`), at most five and only real ones. `zstyle ':zhc:*' history-options N|no`.
 
 ## 0.10.0 (2026-12-04)

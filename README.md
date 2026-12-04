@@ -164,7 +164,8 @@ bash and fish: `$HISTFILE` or `~/.zsh_history`, `~/.bash_history`,
 their man page, fish file or tldr page now and keeps it in the cache with
 what is parsed from it, so even their first Tab is fast. Nothing is run
 and the histories are only read. `zstyle ':zhc:' history-files ...` sets
-which files are read.
+which files are read. With `zstyle ':zhc:' warm-on-start 20` it is done by
+itself, in the background before the first prompt, at most once a day.
 
 `zhc doctor` also points out other completion settings that hide or slow
 down the plugin, and how to turn each off (it changes nothing itself): the
