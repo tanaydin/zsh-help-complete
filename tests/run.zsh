@@ -994,9 +994,10 @@ fakeenv-sub \- a subcommand
 only for the subcommand
 X
   zterm=xterm complete_line 1 $' fakeenv sub\C-aFAKEENV_SU' 6 "$envm"
-  check "environment: a subcommand's man page (fakeenv sub: fakeenv-sub) adds its variables" $(( ${out[(I)*FAKEENV_SUBVAR=*]} ))
+  # (the end of the name: a terminal that redraws the line may split it)
+  check "environment: a subcommand's man page (fakeenv sub: fakeenv-sub) adds its variables" $(( ${out[(I)*BVAR=*]} ))
   zterm=xterm complete_line 1 $' fakeenv other\C-aFAKEENV_SU' 6 "$envm"
-  check "environment: a word without a man page of its own adds nothing" $(( ! ${out[(I)*FAKEENV_SUBVAR*]} ))
+  check "environment: a word without a man page of its own adds nothing" $(( ! ${out[(I)*BVAR*]} ))
   zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_HOME=a' 6 "$envm"
   check "environment: FAKEENV_HOME=a<Tab> (where it keeps its files) completes directories only" $(( ${out[(I)*FAKEENV_HOME=adir/*]} ))
   print -r -- '#!/bin/sh' > $tmp/bin/zzenvcmd; chmod +x $tmp/bin/zzenvcmd
