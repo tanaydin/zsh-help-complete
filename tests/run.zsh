@@ -879,6 +879,8 @@ check "deprecated: (deprecated) and Obsolete. are left out; 'replaces the deprec
   $(( ${out[(I)*--new*]} && ${out[(I)*--keep*]} && ! ${out[(I)*--legacy*]} && ! ${out[(I)*the old way*]} ))
 complete_line 1 'fakedep --' 6 "zstyle ':zhc:*' deprecated show"
 check "deprecated show: they are offered" $(( ${out[(I)*the old way*]} && ${out[(I)*--legacy*]} ))
+complete_line 1 'fakedep --' 6 "zstyle ':zhc:*' ignore '--kee*'"
+check "ignore: options matching the patterns aren't offered" $(( ${out[(I)*--new*]} && ! ${out[(I)*keep it*]} ))
 
 # The options used most (shell history) come first, only real ones
 print -rl -- ': 1:0;fakeexcl --fast' ': 2:0;fakeexcl --fast x' ': 3:0;fakeexcl --color' \

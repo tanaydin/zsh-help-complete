@@ -2249,7 +2249,8 @@ _zhc_options() {
 
   local -a iargs
   local p l o v
-  for p in $ignore; do iargs+=( -i "$p" ); done
+  # (_arguments -i takes an array's name or "(pattern ...)", not a pattern)
+  (( $#ignore )) && iargs+=( -i "(${(j: :)ignore})" )
 
   # The help of the command (or subcommand) being completed: its subcommand
   # names, and the values its options take
