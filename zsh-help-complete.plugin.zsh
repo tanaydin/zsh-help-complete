@@ -1329,19 +1329,21 @@ _zhc_conflicts() {
 # zhc generate [--print] <command>  zhc doctor
 # The shell histories (zsh: $HISTFILE or ~/.zsh_history; bash:
 # $HISTFILE_BASH or ~/.bash_history; fish: fish_history; the last 10000
-# lines of each), read once per shell: how often each command was used
-# (_zhc_hist_cmds) and, for each command and "command subcommand", its
-# options, most used first (_zhc_hist_opts, NUL-separated). A line's command
-# is its first word after "sudo", "env", "time" and the like and VAR=value
-# assignments; "--opt=value" counts as --opt. zstyle history-files replaces
-# the list of files. Only read, here.
+# lines of each): how often each command was used (_zhc_hist_cmds) and,
+# for each command and "command subcommand", its options and their values,
+# most used first (_zhc_hist_opts, _zhc_hist_vals, NUL-separated). Read
+# again when the files changed (size, time), which is looked at once a
+# minute at most. A line's command is its first word after "sudo", "env",
+# "time" and the like and VAR=value assignments; "--opt=value" counts as
+# --opt. zstyle history-files replaces the list of files. Only read, here.
 typeset -gA _zhc_hist_cmds _zhc_hist_opts _zhc_hist_vals
-typeset -gi _zhc_hist_loaded=0
+typeset -g _zhc_hist_stamp
+typeset -gi _zhc_hist_checked=-1000
 _zhc_history_load() {
-  (( _zhc_hist_loaded )) && return
-  _zhc_hist_loaded=1
   setopt localoptions extendedglob
-  local f line w k o v
+  (( SECONDS - _zhc_hist_checked < 60 )) && return
+  _zhc_hist_checked=$SECONDS
+  local f line w k o v stamp=
   local -i i
   local -a files words lines
   local -A oc vc
@@ -1349,6 +1351,10 @@ _zhc_history_load() {
     files=( ${HISTFILE:-$HOME/.zsh_history} ${HISTFILE_BASH:-$HOME/.bash_history}
             ${XDG_DATA_HOME:-$HOME/.local/share}/fish/fish_history )
   fi
+  for f in ${(u)~files}; do _zhc_stamp $f; stamp+="$f|$REPLY;"; done
+  [[ $stamp == "$_zhc_hist_stamp" ]] && return
+  _zhc_hist_stamp=$stamp
+  _zhc_hist_cmds=() _zhc_hist_opts=() _zhc_hist_vals=()
   for f in ${(u)~files}; do
     [[ -r $f && -f $f ]] || continue
     # (zsh writes "metafied" bytes; a line that isn't text is skipped)

@@ -5,6 +5,9 @@ All notable changes, newest first. The same notes are on the
 
 ## Unreleased
 
+### Changed
+- **The shell histories are read again when they change** (looked at once a minute at most), so what you typed since the shell started counts too.
+
 ### Added
 - **`zhc setup` asks more** (the timeout, commands never to run, values used before, option headings, the file cache), and **`zhc setup mytool`** sets them for one command; the file keeps the other commands' lines.
 - **`zstyle ':zhc:*' option-groups yes`**: each option's description starts with the heading it is under in the help or man page ("Network options:" gives `(Network) use this proxy`), when there are at least two. Off by default.

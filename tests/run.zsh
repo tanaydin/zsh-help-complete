@@ -799,6 +799,12 @@ mkdir -p $tmp/.local/share/fish
 print -rl -- '- cmd: fakeman --level 2' '  when: 1700000000' '- cmd: zzunknown' > $tmp/.local/share/fish/fish_history
 out=$(zcmd '_zhc_history_cmds; print -r -- "${(j: :)reply}"')
 check "history: commands of zsh, bash and fish histories, most used first" $(( ${#${(M)out:#fakeman fakeenv zzunknown}} ))
+# Read again when the files changed, looked at once a minute at most
+out=$(zcmd '_zhc_history_load; print -r -- "${+_zhc_hist_cmds[zznewcmd]}"
+  print -r -- ": 9:0;zznewcmd -x" >> $HOME/.zsh_history
+  _zhc_history_load; print -r -- "${+_zhc_hist_cmds[zznewcmd]}"
+  (( _zhc_hist_checked -= 60 )); _zhc_history_load; print -r -- "${+_zhc_hist_cmds[zznewcmd]}"')
+check "history: read again when it changed, but not within a minute" $(( ${#${(M)out:#0?0?1}} ))
 command rm -f $tmp/.cache/zsh-help-complete/man%fakeman* $tmp/RAN_MAN
 if (( mantests )); then
   out=$(zcmd "zhc warm 5")

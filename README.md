@@ -277,7 +277,8 @@ Options whose description says they can be repeated ("can be repeated",
 The options you use most come first: `rsync -<Tab>` lists those the shell
 histories (zsh, bash, fish) show you use with rsync, most used first, as a
 group of their own ("used most"), then all of them as usual. At most five,
-only options its help or man page has, and per subcommand (`git commit`).
+only options its help or man page has, and per subcommand (`git commit`);
+the histories are read again when they change.
 `zstyle ':zhc:*' history-options 3` changes how many, `no` turns it off.
 Likewise the values you gave an option before come first when completing
 its value (`--env <Tab>`: `staging production`), if the help shows it takes
