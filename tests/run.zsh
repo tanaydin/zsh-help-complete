@@ -250,13 +250,15 @@ complete_line() {
   # ZHC_TRACE=1: say which line is being completed (to find where a run stops)
   [[ -n $ZHC_TRACE ]] && print -u2 "trace: $2"
   out=$(_complete_line_run "$@")
-  # On OpenBSD the shell under test now and then aborts in the middle of a
-  # completion with "zsh(pid) in malloc(): recursive call" (about one in a
-  # hundred, a different line each run). That is zsh there, not what is
-  # tested: the line is completed again (in a new shell), and said so.
+  # Now and then the shell under test aborts in the middle of a completion
+  # in malloc(): zsh's SIGCHLD handler can reach malloc while it runs
+  # (adjustwinsize -> prompt). OpenBSD says "zsh(pid) in malloc():
+  # recursive call", glibc (Fedora) "malloc(): corrupted top size" and the
+  # like. That is zsh, not what is tested: the line is completed again (in
+  # a new shell), and said so.
   local -i again
   for (( again = 1; again <= 2; again++ )); do
-    [[ $out == *'in malloc(): recursive call'* ]] || break
+    [[ $out == *(in malloc\(\):\ recursive\ call|malloc\(\):\ corrupted|malloc\(\):\ unsorted|double\ free\ or\ corruption|free\(\):\ invalid)* ]] || break
     print -r -- "note - zsh crashed in malloc() completing '$2'; completing it again"
     out=$(_complete_line_run "$@")
   done
