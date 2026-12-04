@@ -31,6 +31,7 @@
 #   zstyle ':zhc:*' ask no                    # don't ask before running a program the first time
 #   zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions   # where answers are kept (default)
 #   zstyle ':zhc:*' prefetch no               # don't read a command's man page in the background as you type it
+#   zstyle ':zhc:*' environment no            # don't complete its environment variables before a command (NAME<Tab> cmd)
 #   zstyle ':zhc:*' suggest-completion no     # don't point out "tool completion zsh"
 #   zstyle ':zhc:*' enabled no                # disable entirely
 #
@@ -662,6 +663,8 @@ _zhc_explain() {
     print -r -- "result:      options from the $v; nothing is run"
     _zhc_posaction "$text"
     [[ -n $REPLY ]] && print -r -- "arguments:   $REPLY (from the SYNOPSIS or Usage line)"
+    _zhc_envvars "$text"
+    (( $#reply )) && print -r -- "environment: ${#reply} variables: ${(j:, :)${(@)reply[1,8]%%:*}}${reply[9]:+, ...} (completed before the command: NAME<Tab> ${cmd:t})"
     _zhc_commands "$text"
     (( ! $#subs && ${_zhc_names[(I)completions#]} )) \
       && print -r -- "tip:         it can print its own zsh completion: zhc install-completion ${cmd:t}"
@@ -1238,6 +1241,63 @@ typeset -ga _zhc_names
 # Ukrainian, Japanese, Chinese, Korean)
 typeset -g _zhc_h_synopsis='(SYNOPSIS|ÜBERSICHT|SINOPSIS|SINOPSE|SINOSSI|SAMENVATTING|SKŁADNIA|SÖZDİZİMİ|SÖZDİZİM|ÖZET|KULLANIM|ОБЗОР|СИНТАКСИС|СИНОПСИС|ВИКОРИСТАННЯ|書式|概要|用法|사용법|개요)'
 typeset -g _zhc_h_commands='(COMMANDS|BEFEHLE|KOMMANDOS|COMMANDES|ÓRDENES|ORDENES|COMANDOS|COMANDI|OPDRACHTEN|POLECENIA|KOMUTLAR|КОМАНДЫ|КОМАНДИ|コマンド|命令|명령)'
+typeset -g _zhc_h_env='(ENVIRONMENT|ENVIRONMENT VARIABLES|UMGEBUNG|UMGEBUNGSVARIABLEN|ENVIRONNEMENT|VARIABLES D.ENVIRONNEMENT|ENTORNO|VARIABLES DE ENTORNO|AMBIENTE|VARIÁVEIS DE AMBIENTE|VARIABILI D.AMBIENTE|OMGEVING|OMGEVINGSVARIABELEN|ŚRODOWISKO|ZMIENNE ŚRODOWISKOWE|ORTAM|ORTAM DEĞİŞKENLERİ|ОКРУЖЕНИЕ|ПЕРЕМЕННЫЕ ОКРУЖЕНИЯ|СЕРЕДОВИЩЕ|ЗМІННІ СЕРЕДОВИЩА|環境変数|环境|环境变量|환경|환경 변수)'
+
+# reply = "NAME:description" for each environment variable a help text
+# describes: in a man page's ENVIRONMENT section, or a help output's
+# "Environment variables:" one. A name starts an entry at the indentation of
+# the first one: alone, before its description, or a list ("A, B"). It is
+# written in capitals or has an underscore ("http_proxy"), so the prose at
+# the start of the section ("The environment variables can ...") isn't
+# taken for one. $2 names the text, to keep the result for the session.
+typeset -gA _zhc_ev_reply
+_zhc_envvars() {
+  setopt localoptions extendedglob
+  if [[ -n $2 ]] && (( ${+_zhc_ev_reply[$2]} )); then
+    reply=( ${(ps:\0:)_zhc_ev_reply[$2]} ); return
+  fi
+  local line ind n desc
+  local -a names
+  local -i in=0
+  local -A seen
+  reply=()
+  for line in "${(@f)1}"; do
+    if [[ $line == [^[:space:]]* ]]; then   # a header starts or ends the section
+      [[ $line == ${~_zhc_h_env}[[:space:]]# || $line == (#i)(environment|environment variables|env vars):[[:space:]]# ]] \
+        && in=1 || in=0
+      ind=
+      continue
+    fi
+    (( in )) || continue
+    # the description of the entry before, on the next line
+    if [[ -n $ind && $line == ${ind}[[:space:]]##[^[:space:]]* ]]; then
+      [[ ${reply[-1]} == *: ]] && reply[-1]+=${line##[[:space:]]#}
+      continue
+    fi
+    [[ $line == (#b)([[:space:]]##)([A-Za-z_][A-Za-z0-9_]#((,[[:space:]]#|[[:space:]]##or[[:space:]]##)[A-Za-z_][A-Za-z0-9_]#)#)(|[[:space:]]*) ]] || continue
+    [[ -z $ind || $match[1] == $ind ]] || continue
+    # a sentence about a variable ("http_proxy is an exception ...")
+    [[ $match[5] == ' '[a-z]* ]] && continue
+    names=( ${(s:,:)${${match[2]//[[:space:]]##or[[:space:]]##/,}//[[:space:]]/}} )
+    desc=${${match[5]##[[:space:]]#}//:/-}
+    # names only: in capitals or with an underscore, and not a word of prose
+    # ("EDITOR The name" is a name and its description; "Using an ..." isn't)
+    names=( ${(M)names:#([A-Z_][A-Z0-9_]##|*_*)} )
+    (( $#names )) || continue
+    [[ -z $ind ]] && ind=$match[1]
+    # (a description is a sentence; a value pattern after the name is not)
+    [[ $desc == ([\[\<\{]*|) ]] && desc=
+    for n in $names; do
+      (( ${+seen[$n]} )) && continue
+      seen[$n]=1
+      reply+=( "$n:$desc" )
+    done
+  done
+  if [[ -n $2 ]]; then
+    _zhc_memo_full _zhc_ev_reply
+    _zhc_ev_reply[$2]=${(pj:\0:)reply}
+  fi
+}
 #
 # Each Tab asks again about the same text (once per subcommand level): with
 # the text's name ($2, from _zhc_tid) the result is kept for the session.
@@ -1841,6 +1901,10 @@ _zhc_default() {
 # options are read from its help output instead.
 _zhc_fallback() {
   local fallback
+  # A name typed before a command on the line ("RSYNC_<Tab> rsync ..."),
+  # where no command name matched: that command's environment variables
+  (( CURRENT == 1 && $#words > 1 )) && [[ $PREFIX == [A-Za-z_][A-Za-z0-9_]# ]] \
+    && { _zhc_env_names; return }
   zstyle -s ":zhc:cmd:${words[1]:t}" fallback fallback || fallback=yes
   [[ $fallback == (yes|true|on|1) && $PREFIX == -* ]] || return 1
   (( compstate[nmatches] == 0 )) || return 1
@@ -1848,6 +1912,21 @@ _zhc_fallback() {
   [[ -n ${_comps[${words[1]}]} && ${_comps[${words[1]}]} != _zhc_default ]] || return 1
   local curcontext=${curcontext/:[^:]#:/:zhc-fallback:}
   _zhc_options
+}
+
+# Completes the environment variables (NAME=) that the man page or fish
+# file of the command after the current word (words[2]) describes. Runs
+# nothing. zstyle ':zhc:cmd:<command>' environment no turns it off.
+_zhc_env_names() {
+  local cmd=${(Q)words[2]} ctx v
+  [[ -n $cmd && $cmd != */* ]] && (( $+commands[$cmd] )) || return 1
+  ctx=":zhc:cmd:$cmd"
+  zstyle -s $ctx enabled v || v=yes
+  [[ $v == (yes|true|on|1) ]] && zstyle -T $ctx environment || return 1
+  _zhc_static $cmd || return 1
+  _zhc_envvars "$REPLY" "$_zhc_tid"
+  (( $#reply )) || return 1
+  _describe -t environment-variables "environment variable of $cmd" reply -S= -q
 }
 
 # _arguments runs --help through _call_program with the "options" tag; a

@@ -5,6 +5,9 @@ All notable changes, newest first. The same notes are on the
 
 ## Unreleased
 
+### Added
+- **Environment variables**: the variables a man page describes (ENVIRONMENT section) are completed before the command, as `NAME=`: `RSYNC_<Tab> rsync ...`, `SSH_A<Tab> ssh ...`. Nothing is run. `zhc explain` lists them; `zstyle ':zhc:*' environment no` turns it off.
+
 ### Changed
 - **The first Tab in a new shell is fast too.** What is read from a man page or help output is kept in a file next to it in the cache (`<file>.specs`), so a new shell doesn't read the page again: `rsync` 0.8 s to 60 ms, `curl` 0.35 s to 50 ms. It is used only with the same version of the plugin; `zhc cache prune` removes the rest.
 

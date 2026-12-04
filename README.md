@@ -311,6 +311,23 @@ its own: `tool FILE DIR` completes files first, then directories;
 kinds that don't go together, or a repeated argument before others
 (`cp SOURCE... DIRECTORY`), files etc. are completed as usual.
 
+## Environment variables
+
+The variables a man page describes in its ENVIRONMENT section (or a help
+output under `Environment variables:`) are completed before the command:
+type the command, go back to the start of the line and type a name.
+
+```
+$ RSYNC_<Tab> rsync -av src/ dst/
+RSYNC_ICONV   -- Specify a default --iconv setting using this environment variable.
+RSYNC_RSH     -- This environment variable allows you to override the default shell ...
+...
+```
+
+`RSYNC_ICO<Tab>` becomes `RSYNC_ICONV=`. Only names that no command matched
+are offered, and only from man pages and fish files: nothing is run.
+`zhc explain` lists them too; `zstyle ':zhc:*' environment no` turns it off.
+
 ## Own completions
 
 Commands with their own `_foo` completion (git, docker, ...) keep it. Only
@@ -417,6 +434,7 @@ zstyle ':zhc:*' subcommands no                  # no subcommand names; "tool sub
 zstyle ':zhc:cmd:go' subcommand-help help       # subcommand help is "go help build", not "go build --help"
 zstyle ':zhc:*' suggest-completion no           # don't point out "tool completion zsh"
 zstyle ':zhc:*' prefetch no                     # don't read man pages in the background as you type
+zstyle ':zhc:*' environment no                  # don't complete a command's environment variables before it
 zstyle ':zhc:*' fallback no                     # leave commands with their own completion alone
 zstyle ':zhc:*' ignore '--foo*'                 # option patterns to drop (default none)
 zstyle ':zhc:*' cache no                        # don't keep help output and man pages in files
@@ -428,7 +446,7 @@ With several help flags, each is tried in turn and the output with the most
 option lines wins. If one times out, the remaining flags are skipped.
 
 Apart from `man`, `fish`, `fish-dirs`, `subcommands`, `fallback`, `ignore`,
-`suggest-completion`, `prefetch` and `enabled`, these
+`suggest-completion`, `prefetch`, `environment` and `enabled`, these
 settings matter only when commands are run (`man yes` or `man no`).
 
 The help output is kept in files under `~/.cache/zsh-help-complete`
