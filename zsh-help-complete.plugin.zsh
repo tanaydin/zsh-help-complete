@@ -213,13 +213,21 @@ _zhc_help() {
 #    -> "--tag=TAG" etc., so _arguments knows the option takes a value
 # 6. "--env={a,b}" -> "--env={a|b}": _arguments splits help lines at
 #    commas ("-h, --help"), which would cut the option in two
+# The sed for _zhc_clean: one with -E. Solaris' and illumos' /usr/bin/sed
+# have none; GNU sed is /usr/gnu/bin/sed there (or gsed).
+typeset -g _zhc_sed=sed
+if [[ $OSTYPE == solaris* ]]; then
+  for _zhc_sed in /usr/gnu/bin/sed ${commands[gsed]} sed; do
+    [[ $_zhc_sed == sed || -x $_zhc_sed ]] && break
+  done
+fi
 _zhc_clean() {
   setopt localoptions extendedglob
   local t=${1//$'\e'\[[0-9;]#m/}
   t=${t//$'\r'/}
   # "<file name>", "<a[:b]>" (curl): one word without [ ] : inside
   t=${t//(#b)<([^>$'\n']##)>/<${match[1]//[^[:alnum:]_|.-]/-}>}
-  REPLY=$(print -r -- "$t" | command sed -E \
+  REPLY=$(print -r -- "$t" | command $_zhc_sed -E \
     -e '/(^|[[:space:],])--?[[:alnum:]][[:alnum:]_-]*\[[^=]/d' \
     -e 's/,?[[:space:]]+---[^[:space:],]*//g' \
     -e 's/^([[:space:]]*)(-[[:alnum:]]) (\{[^}]*\}|<[^>]+>|[A-Z][A-Z0-9_-]*)(,[[:space:]]*|[[:space:]]+)(--[[:alnum:]][[:alnum:]_-]*(=[^[:space:],]+| \{[^}]*\}| <[^>]+>| [A-Z][A-Z0-9_-]*)?)/\1\5, \2 \3  /' \
