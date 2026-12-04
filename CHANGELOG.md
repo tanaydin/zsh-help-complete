@@ -3,13 +3,12 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
-## Unreleased
+## 0.8.0 (2026-12-04)
 
 ### Added
 - **Environment variables**: the variables a man page describes (ENVIRONMENT section) are completed before the command, as `NAME=`: `RSYNC_<Tab> rsync ...`, `SSH_A<Tab> ssh ...`. Nothing is run. `zhc explain` lists them; `zstyle ':zhc:*' environment no` turns it off.
 - **Environment variables of subcommands**: `GIT_<Tab> git commit` also offers the variables of the `git-commit` man page.
 - **Values of environment variables**: `RSYNC_RSH=<Tab> rsync` completes commands (the man page says it's the shell used as the transport), `FOO_DIR=` / `FOO_HOME=` directories, and hosts, URLs, users and files by name or description; other variables complete as before.
-
 - **tldr pages as a source**, after man pages and fish files: the options a tool's tldr page shows in its examples, with their descriptions, read from the cache of a tldr client (tealdeer, tlrc, the Python or Node one). Subcommands with a page of their own are subcommands. Nothing is run. `zstyle ':zhc:*' tldr no` turns it off, `tldr-dirs` sets where to look.
 - **Options that exclude each other**: after `-v`, `--verbose` isn't offered (one option's names), nor `--no-color` after `--color`, nor options whose description says they can't be used together ("mutually exclusive with", "cannot be used with", "conflicts with", "incompatible with"), both ways.
 
