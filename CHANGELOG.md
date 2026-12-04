@@ -3,7 +3,7 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
-## Unreleased
+## 0.9.0 (2026-12-04)
 
 ### Added
 - **Environment variables of subcommands**: `GIT_<Tab> git commit` also offers the variables of the `git-commit` man page.
