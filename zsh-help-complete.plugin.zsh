@@ -27,6 +27,8 @@
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' fish no                   # don't read fish completion files (read after man pages)
 #   zstyle ':zhc:*' fish-dirs ~/.config/fish/completions   # where to look for tool.fish
+#   zstyle ':zhc:*' tldr no                   # don't read tldr pages (read after fish files)
+#   zstyle ':zhc:*' tldr-dirs ~/tldr/pages/common   # where to look for tool.md
 #   zstyle ':zhc:*' sandbox no                # run help outside the sandbox (default: read-only, no network, via bwrap / sandbox-exec)
 #   zstyle ':zhc:*' ask no                    # don't ask before running a program the first time
 #   zstyle ':zhc:*' decisions-file ~/.config/zsh-help-complete/decisions   # where answers are kept (default)
@@ -454,7 +456,109 @@ _zhc_static() {
     _zhc_fish "$@"
     return 0
   fi
+  if zstyle -T $ctx tldr && _zhc_tldr "$@"; then
+    _zhc_static_src="tldr page $_zhc_tldr_page"
+    return 0
+  fi
   REPLY=; return 1
+}
+
+# reply = the directories searched for tldr pages (context $1): the caches
+# of the common clients (tealdeer, tlrc, the Python and Node ones), each
+# with its common/ and platform directories. zstyle tldr-dirs replaces it.
+_zhc_tldr_dirs() {
+  local b c os=linux
+  [[ $OSTYPE == darwin* ]] && os=osx
+  [[ $OSTYPE == (*bsd*|dragonfly*) ]] && os=${${OSTYPE%%[0-9.]#}:l}
+  zstyle -a $1 tldr-dirs reply && return
+  reply=()
+  local cache=${XDG_CACHE_HOME:-$HOME/.cache}
+  for b in $cache/tealdeer/tldr-pages/pages.en $cache/tealdeer/tldr-master/pages \
+           $cache/tlrc/pages.en $cache/tldr/pages $HOME/.tldr/cache/pages \
+           $HOME/Library/Caches/tealdeer/tldr-pages/pages.en \
+           ${XDG_DATA_HOME:-$HOME/.local/share}/tldr/pages; do
+    for c in common $os; do reply+=( $b/$c ); done
+  done
+}
+
+# REPLY = the options a tldr page shows in its examples, written like help
+# output ("  --extract, -x   Extract an archive"), for the command and
+# subcommand $@ (page "tool-sub", or the examples "tool sub ..." in the
+# tool's page). Only what the page shows: a few options of each tool, but
+# also for tools without a man page. Reading it runs nothing.
+# _zhc_tldr_page = the page file.
+typeset -g _zhc_tldr_page
+typeset -gA _zhc_tldr_cache
+_zhc_tldr() {
+  setopt localoptions extendedglob
+  local name=${1:t} d f key line desc w n v text
+  local -a dirs words names opts cmds
+  local -A seen
+  local -i i
+  [[ $1 != */* ]] || return 1
+  _zhc_tldr_dirs ":zhc:cmd:$name"; dirs=( ${~reply} )
+  f=
+  if (( $# > 1 )); then
+    for d in $dirs; do [[ -r $d/$name-${(j:-:)argv[2,-1]}.md ]] && { f=$d/$name-${(j:-:)argv[2,-1]}.md; break }; done
+  fi
+  local -a prefix=( $name )
+  if [[ -z $f ]]; then
+    for d in $dirs; do [[ -r $d/$name.md ]] && { f=$d/$name.md; break }; done
+    prefix=( $name ${argv[2,-1]} )
+  fi
+  [[ -n $f ]] || return 1
+  _zhc_tldr_page=$f
+  _zhc_stamp $f
+  key="$f|$REPLY|$prefix"
+  _zhc_tid=tldr\|$key _zhc_tfile= _zhc_tkey=
+  if (( ! ${+_zhc_tldr_cache[$key]} )); then
+    for line in "${(@f)$(<$f)}"; do
+      if [[ $line == '- '* ]]; then
+        # "- [c]reate an archive:" -> "create an archive"
+        desc=${${${line#- }%:}//[\[\]]/}
+        desc=${desc//:/-}
+        continue
+      fi
+      [[ $line == '`'*'`' ]] || continue
+      line=${${line#\`}%\`}
+      # "{{[-c|--create]}}": an option and its other name
+      line=${line//(#b)\{\{\[(-[^]|]#)\|(-[^]]#)\]\}\}/$match[2],$match[1]}
+      words=( ${(z)line} )
+      (( $#words > $#prefix )) && [[ ${(j: :)words[1,$#prefix]} == "${(j: :)prefix}" ]] || continue
+      # with no subcommand asked for, examples of a subcommand don't count;
+      # one with a page of its own ("tool-sub.md") is listed as a command
+      if (( $# == 1 )) && [[ $words[2] == [[:alnum:]][[:alnum:]_.:-]# ]]; then
+        w=$words[2]
+        if (( ! ${+seen[cmd:$w]} )); then
+          seen[cmd:$w]=1
+          for d in $dirs; do [[ -r $d/$name-$w.md ]] && { cmds+=( "  $w   $desc" ); break }; done
+        fi
+        continue
+      fi
+      for (( i = $#prefix + 1; i <= $#words; i++ )); do
+        w=$words[i]
+        [[ $w == -* ]] || continue
+        names=( ${(s:,:)w} )
+        v=
+        # a value: "--file={{path}}", or the next word "{{path/to/file}}"
+        if [[ $names[1] == *=* ]]; then v=VALUE names[1]=${names[1]%%=*}
+        elif [[ $words[i+1] == '{{'* && $names[1] == --* ]]; then v=VALUE
+        fi
+        names=( ${(M)names:#(-[[:alnum:]]|--[[:alnum:]][[:alnum:]_-]#)} )
+        (( $#names )) || continue
+        (( ${+seen[$names[1]]} )) && continue
+        for n in $names; do seen[$n]=1; done
+        n=${names[(r)--*]:-$names[1]}
+        names=( ${names:#$n} )
+        opts+=( "  $n${v:+=$v}${names:+, ${(j:, :)names}}   $desc" )
+      done
+    done
+    text=${(F)opts}
+    (( $#cmds )) && text+=$'\n\nCommands:\n'${(F)cmds}
+    _zhc_tldr_cache[$key]=$text
+  fi
+  REPLY=${_zhc_tldr_cache[$key]}
+  [[ -n $REPLY ]]
 }
 
 # reply = command prefix that runs a program read-only and without network:
@@ -659,7 +763,11 @@ _zhc_explain() {
     local text=$REPLY
     opts=( ${(u)${(M)${=${(M)${(f)text}:#[[:space:]]#-*}}:#-[[:alnum:]-]*}%%[=,\[]*} )
     print -r -- "source:      $_zhc_static_src ($#opts options: ${(j:, :)opts[1,8]}${opts[9]:+, ...})"
-    [[ $_zhc_static_src == man* ]] && v="man page" || v="fish completion file"
+    case $_zhc_static_src in
+      (man*)  v="man page" ;;
+      (fish*) v="fish completion file" ;;
+      (*)     v="tldr page (only the options its examples show)" ;;
+    esac
     print -r -- "result:      options from the $v; nothing is run"
     _zhc_posaction "$text"
     [[ -n $REPLY ]] && print -r -- "arguments:   $REPLY (from the SYNOPSIS or Usage line)"
@@ -676,6 +784,7 @@ _zhc_explain() {
     print -r -- "man page:    none for ${cmd:t}${subs:+-${(j:-:)subs}}"
   fi
   zstyle -T $ctx fish && print -r -- "fish:        no usable completion file for ${cmd:t}"
+  zstyle -T $ctx tldr && print -r -- "tldr:        no page for ${cmd:t}"
   if [[ $mm == only ]]; then
     print -r -- "result:      nothing; man only (the default) never runs a program."
     print -r -- "             To read its --help: zstyle '$ctx' man yes"
@@ -995,6 +1104,10 @@ _zhc_doctor() {
   _zhc_fish_dirs ':zhc:cmd:-'
   for dir in ${~reply}; do [[ -d $dir ]] && dirs+=( $dir ); done
   print -r -- "fish:         $v (${#dirs} of ${#reply} directories exist${dirs:+: ${(j:, :)dirs}})"
+  zstyle -T ':zhc:cmd:-' tldr && v=yes || v=no
+  _zhc_tldr_dirs ':zhc:cmd:-'; dirs=()
+  for dir in ${~reply}; do [[ -d $dir ]] && dirs+=( $dir ); done
+  print -r -- "tldr:         $v (${#dirs} of ${#reply} page directories exist${dirs:+: ${(j:, :)dirs}})"
   zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
   dir=${~dir}
   print -r -- "cache:        $dir (${#${(@f)"$(print -l $dir/*(N.))"}:#} files)"

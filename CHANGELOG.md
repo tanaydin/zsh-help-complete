@@ -8,6 +8,7 @@ All notable changes, newest first. The same notes are on the
 ### Added
 - **Environment variables**: the variables a man page describes (ENVIRONMENT section) are completed before the command, as `NAME=`: `RSYNC_<Tab> rsync ...`, `SSH_A<Tab> ssh ...`. Nothing is run. `zhc explain` lists them; `zstyle ':zhc:*' environment no` turns it off.
 
+- **tldr pages as a source**, after man pages and fish files: the options a tool's tldr page shows in its examples, with their descriptions, read from the cache of a tldr client (tealdeer, tlrc, the Python or Node one). Subcommands with a page of their own are subcommands. Nothing is run. `zstyle ':zhc:*' tldr no` turns it off, `tldr-dirs` sets where to look.
 - **Options that exclude each other**: after `-v`, `--verbose` isn't offered (one option's names), nor `--no-color` after `--color`, nor options whose description says they can't be used together ("mutually exclusive with", "cannot be used with", "conflicts with", "incompatible with"), both ways.
 
 ### Changed

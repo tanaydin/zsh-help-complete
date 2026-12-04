@@ -304,6 +304,19 @@ zstyle ':zhc:*' fish-dirs ~/my-fish-completions   # replaces the list
 zstyle ':zhc:*' fish no                           # don't read them
 ```
 
+## tldr pages
+
+A command with neither a man page nor a fish completion file gets the
+options its [tldr](https://tldr.sh) page shows in its examples, with the
+example's description, if a tldr client keeps the pages on this machine
+(tealdeer, tlrc, the Python or Node client: their caches are looked in).
+That is only a few options of each tool, but also for tools installed with
+npm, pip or cargo, which seldom have a man page. `{{[-c|--create]}}` gives
+both names, `--file {{path}}` an option that takes a value. Examples of a
+subcommand with a page of its own (`tool-sub.md`) make it a subcommand.
+Reading a page runs nothing. `zstyle ':zhc:*' tldr no` turns it off,
+`tldr-dirs` sets where to look.
+
 ## Arguments
 
 Words that aren't options complete what the command's man page SYNOPSIS or
@@ -429,6 +442,8 @@ zstyle ':zhc:*' script-check no                 # run scripts even without signs
 zstyle ':zhc:*' man no                          # don't read man pages; always run --help
 zstyle ':zhc:*' fish no                         # don't read fish completion files
 zstyle ':zhc:*' fish-dirs ~/.config/fish/completions  # where to look for tool.fish
+zstyle ':zhc:*' tldr no                         # don't read tldr pages (read after fish files)
+zstyle ':zhc:*' tldr-dirs ~/tldr/pages/common   # where to look for tool.md
 zstyle ':zhc:*' sandbox no                      # run help outside the sandbox (default: read-only, no network)
 zstyle ':zhc:*' help-options --help             # help flags to try (default: only --help)
 zstyle ':zhc:cmd:mytool' help-options --help -hh  # also try -hh for mytool
@@ -451,7 +466,7 @@ zstyle ':zhc:*' enabled no                      # disable
 With several help flags, each is tried in turn and the output with the most
 option lines wins. If one times out, the remaining flags are skipped.
 
-Apart from `man`, `fish`, `fish-dirs`, `subcommands`, `fallback`, `ignore`,
+Apart from `man`, `fish`, `fish-dirs`, `tldr`, `tldr-dirs`, `subcommands`, `fallback`, `ignore`,
 `suggest-completion`, `prefetch`, `environment` and `enabled`, these
 settings matter only when commands are run (`man yes` or `man no`).
 
