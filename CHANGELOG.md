@@ -3,6 +3,11 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
+## Unreleased
+
+### Changed
+- **The first Tab in a new shell is fast too.** What is read from a man page or help output is kept in a file next to it in the cache (`<file>.specs`), so a new shell doesn't read the page again: `rsync` 0.8 s to 60 ms, `curl` 0.35 s to 50 ms. It is used only with the same version of the plugin; `zhc cache prune` removes the rest.
+
 ## 0.7.1 (2026-12-04)
 
 ### Changed

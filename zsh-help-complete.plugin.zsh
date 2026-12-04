@@ -91,19 +91,23 @@ is-at-least 5.9 && typeset -gi _zhc_old_arguments=0 || typeset -gi _zhc_old_argu
 # _zhc_help, briefly: the same name always stands for the same text, so
 # what is read from a text can be kept under it (a long man page takes
 # milliseconds just to copy or compare). Empty: the text has no name.
-typeset -g _zhc_tid
+# _zhc_tfile and _zhc_tkey: the cache file the text is kept in and its key
+# (its first line), when it is kept in one: what is read from the text is
+# kept next to it, for new shells (see _zhc_specs_load).
+typeset -g _zhc_tid _zhc_tfile _zhc_tkey
 
 # Same as _zhc_run, but sets REPLY instead of printing (no subshell needed).
 # Returns 1 when the program was not run (sandbox on but unavailable).
-# _zhc_memo_gen counts the texts put in _zhc_memo_text (it names them).
-typeset -g _zhc_memo_key _zhc_memo_text
+# _zhc_memo_gen counts the texts put in _zhc_memo_text (it names them);
+# _zhc_memo_file is the cache file that holds it, if any.
+typeset -g _zhc_memo_key _zhc_memo_text _zhc_memo_file
 typeset -gi _zhc_memo_gen
 _zhc_help() {
   setopt localoptions extendedglob
   local t h out best st to key cf dir sb subhelp ctx=":zhc:cmd:${1:t}"
   local -i n max=-1 timedout=0
   local -a helps lines cached pre run
-  _zhc_tid=
+  _zhc_tid= _zhc_tfile= _zhc_tkey=
   zstyle -s $ctx timeout t || t=5
   zstyle -a $ctx help-options helps || helps=( $_zhc_default_help_options )
   zstyle -s $ctx sandbox sb || sb=yes
@@ -123,7 +127,11 @@ _zhc_help() {
   fi
   key="v2|$h|$REPLY|$helps|$t|$sb|$subhelp|${argv[2,-1]}"
   # The same help is wanted twice per Tab (by _zhc_options and _arguments)
-  [[ $key == $_zhc_memo_key ]] && { REPLY=$_zhc_memo_text _zhc_tid=help\|$_zhc_memo_gen; return 0 }
+  if [[ $key == $_zhc_memo_key ]]; then
+    REPLY=$_zhc_memo_text _zhc_tid=help\|$_zhc_memo_gen
+    [[ -n $_zhc_memo_file ]] && _zhc_tfile=$_zhc_memo_file _zhc_tkey=$key
+    return 0
+  fi
 
   if [[ -n $h ]] && zstyle -T $ctx cache; then
     zstyle -s $ctx cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
@@ -135,6 +143,7 @@ _zhc_help() {
       if [[ $cached[1] == $key ]]; then
         REPLY=${(F)cached[2,-1]}
         _zhc_memo_key=$key _zhc_memo_text=$REPLY _zhc_tid=help\|$(( ++_zhc_memo_gen ))
+        _zhc_memo_file=$cf _zhc_tfile=$cf _zhc_tkey=$key
         return 0
       fi
     fi
@@ -162,10 +171,12 @@ _zhc_help() {
   REPLY=$best
   (( timedout )) && return 0
   _zhc_memo_key=$key _zhc_memo_text=$REPLY _zhc_tid=help\|$(( ++_zhc_memo_gen ))
+  _zhc_memo_file=
   # A timeout may be transient (cold start), so that result is not kept
   if [[ -n $cf ]] && _zhc_mkdir $dir; then
     { print -r -- $key; print -r -- "$best" } >| $cf.$$ 2>/dev/null \
-      && command mv -f $cf.$$ $cf 2>/dev/null
+      && command mv -f $cf.$$ $cf 2>/dev/null \
+      && _zhc_memo_file=$cf _zhc_tfile=$cf _zhc_tkey=$key
   fi
   return 0
 }
@@ -217,7 +228,7 @@ _zhc_man_mode() {
 # (git's convention: "git commit" -> git-commit), as plain text made fit for
 # _arguments. Returns 1 if there is none or it lists no options. Reading a
 # man page doesn't run the program. Commands given by path have none.
-typeset -gA _zhc_man_cache
+typeset -gA _zhc_man_cache _zhc_man_file _zhc_man_key
 _zhc_man() {
   setopt localoptions extendedglob
   local page=$1 text mpath key dir cf ctx=":zhc:cmd:${1:t}"
@@ -238,7 +249,10 @@ _zhc_man() {
       cf=${~dir}/man%${page//\//%}
       if [[ -r $cf ]]; then
         cached=( "${(@f)$(<$cf)}" )
-        [[ $cached[1] == $key ]] && _zhc_man_cache[$page]=${(F)cached[2,-1]}
+        if [[ $cached[1] == $key ]]; then
+          _zhc_man_cache[$page]=${(F)cached[2,-1]}
+          _zhc_man_file[$page]=$cf _zhc_man_key[$page]=$key
+        fi
       fi
     fi
   fi
@@ -269,13 +283,15 @@ _zhc_man() {
       fi
       if [[ -n $cf ]] && _zhc_mkdir ${cf:h}; then
         print -r -- "$key"$'\n'"$text" >| $cf.$$ 2>/dev/null \
-          && command mv -f $cf.$$ $cf 2>/dev/null
+          && command mv -f $cf.$$ $cf 2>/dev/null \
+          && _zhc_man_file[$page]=$cf _zhc_man_key[$page]=$key
       fi
     fi
     _zhc_man_cache[$page]=$text
   fi
   # (a page is read once per shell: its text stays the same)
   REPLY=${_zhc_man_cache[$page]} _zhc_tid=man\|$page
+  _zhc_tfile=${_zhc_man_file[$page]} _zhc_tkey=${_zhc_man_key[$page]}
   [[ -n $REPLY ]]
 }
 
@@ -317,7 +333,7 @@ _zhc_fish() {
   file=$REPLY
   _zhc_stamp $file
   key="$file|$REPLY|${argv[2,-1]}"
-  _zhc_tid=fish\|$key
+  _zhc_tid=fish\|$key _zhc_tfile= _zhc_tkey=
   if (( ${+_zhc_fish_cache[$key]} )); then
     REPLY=${_zhc_fish_cache[$key]}
     [[ -n $REPLY ]]; return
@@ -426,7 +442,7 @@ _zhc_fish() {
 typeset -g _zhc_static_src
 _zhc_static() {
   local ctx=":zhc:cmd:${1:t}"
-  _zhc_tid=
+  _zhc_tid= _zhc_tfile= _zhc_tkey=
   _zhc_man_mode $ctx
   if [[ $REPLY != no ]] && _zhc_man "$@"; then
     _zhc_static_src="man page ${1:t}${argv[2]:+-${(j:-:)argv[2,-1]}}"
@@ -485,6 +501,8 @@ _zhc_stamp() {
   [[ -n $1 ]] && zstat -H st -- $1 2>/dev/null
   REPLY="$st[mtime]|$st[size]|$st[inode]"
 }
+# The plugin file's stamp: what was read with another version of it isn't used
+_zhc_stamp ${_zhc_sources[-1]}; typeset -g _zhc_plugin_stamp=$REPLY
 
 # REPLY = how far the executable may be run to get help:
 #   full  "cmd --help" and "cmd sub --help"
@@ -1130,6 +1148,7 @@ _zhc_conflicts() {
 # zhc explain <command> [subcommand...]  zhc install-completion <command>
 # zhc generate [--print] <command>  zhc doctor
 zhc() {
+  setopt localoptions extendedglob
   local action=$1 c dir; shift
   case $action in
     allow|deny|forget)
@@ -1163,19 +1182,24 @@ zhc() {
       case $1 in
         (list|'')
           local f
-          for f in $dir/*(N.); do
+          for f in $dir/^*.specs(N.); do
             print -r -- "${${${f:t}//\%\%/ }//\%//}"
           done ;;
         (prune)
           # Entries whose command or man page file is gone, and entries in
-          # an older format (they would be read again anyway)
+          # an older format (they would be read again anyway); what was read
+          # from an entry (.specs) goes with it, or when the plugin changed
           local f k p
           local -i n=0 total=0
-          for f in $dir/*(N.); do
+          for f in $dir/^*.specs(N.) $dir/*.specs(N.); do
             (( total++ ))
             k=; { read -r k } < $f 2>/dev/null
-            p=${${k#*|}%%|*}
-            [[ $k == (v2|m3)\|* && -n $p && -e $p ]] && continue
+            if [[ $f == *.specs ]]; then
+              [[ $k == "s1|$_zhc_plugin_stamp|"* && -e ${f%.specs} ]] && continue
+            else
+              p=${${k#*|}%%|*}
+              [[ $k == (v2|m3)\|* && -n $p && -e $p ]] && continue
+            fi
             command rm -f -- $f && (( n++ ))
           done
           print -r -- "removed $n of $total cache entries" ;;
@@ -1227,6 +1251,45 @@ _zhc_commands() {
   [[ -n $2 ]] || return 0
   _zhc_memo_full _zhc_cm_reply _zhc_cm_names
   _zhc_cm_reply[$2]=${(pj:\0:)reply} _zhc_cm_names[$2]=${(pj:\0:)_zhc_names}
+}
+
+# What is read from a text (its subcommands, argument kinds and option
+# specs) is also kept in a file next to the text's cache file ($3.specs),
+# so a new shell needn't read the text again (for a long man page that
+# takes most of the first Tab). Its first line says what it was read from:
+# the plugin file and the cache file as they were (their stamps) and the
+# cache file's key; then one line per memo table entry, then "end".
+# _zhc_specs_load: puts what is kept for the text named $1 (file $2, key
+# $3) in the memo tables. Returns 1 if they don't have it afterwards.
+_zhc_specs_load() {
+  local tid=$1 f=$2.specs REPLY   # (the caller's REPLY, the text, is kept)
+  local -a l
+  [[ -n $tid ]] || return 1
+  (( ${+_zhc_vs_sargs[$tid]} && ${+_zhc_pa_REPLY[$tid]} && ${+_zhc_cm_reply[$tid]} )) && return 0
+  [[ -n $2 && -r $f ]] || return 1
+  l=( "${(@f)$(<$f)}" )
+  _zhc_stamp $2
+  [[ $#l == 8 && $l[8] == end && $l[1] == "s1|$_zhc_plugin_stamp|$REPLY|$3" ]] || return 1
+  _zhc_memo_full _zhc_cm_reply _zhc_cm_names _zhc_pa_REPLY _zhc_pa_reply _zhc_vs_sargs _zhc_vs_vargs
+  _zhc_cm_reply[$tid]=$l[2] _zhc_cm_names[$tid]=$l[3]
+  _zhc_pa_REPLY[$tid]=$l[4] _zhc_pa_reply[$tid]=$l[5]
+  _zhc_vs_sargs[$tid]=$l[6] _zhc_vs_vargs[$tid]=$l[7]
+}
+# _zhc_specs_save: keeps what was read from the text $1 (named $2, file $3,
+# key $4) in $3.specs
+_zhc_specs_save() {
+  local tid=$2 f=$3.specs REPLY
+  [[ -n $tid && -n $3 && -f $3 ]] || return 0
+  (( ${+_zhc_cm_reply[$tid]} )) || _zhc_commands "$1" $tid
+  (( ${+_zhc_pa_REPLY[$tid]} )) || _zhc_posaction "$1" $tid
+  (( ${+_zhc_vs_sargs[$tid]} )) || return 0
+  _zhc_stamp $3
+  print -rl -- "s1|$_zhc_plugin_stamp|$REPLY|$4" \
+    "$_zhc_cm_reply[$tid]" "$_zhc_cm_names[$tid]" \
+    "$_zhc_pa_REPLY[$tid]" "$_zhc_pa_reply[$tid]" \
+    "$_zhc_vs_sargs[$tid]" "$_zhc_vs_vargs[$tid]" end >| $f.$$ 2>/dev/null \
+    && command mv -f $f.$$ $f 2>/dev/null
+  return 0
 }
 
 # Empties the memo tables named $@ when the first holds many texts
@@ -1667,6 +1730,7 @@ _zhc_options() {
       w=${(Q)words[i]}
       [[ $w == [[:alnum:]][[:alnum:]_.:-]# ]] || break
       _zhc_text $subs || return 1
+      _zhc_specs_load "$_zhc_tid" "$_zhc_tfile" "$_zhc_tkey"
       _zhc_commands "$REPLY" "$_zhc_tid"
       (( ${_zhc_names[(Ie)$w]} )) || break
       # Without full trust, or with "man only", it needs its own man page
@@ -1686,7 +1750,9 @@ _zhc_options() {
   # The help of the command (or subcommand) being completed: its subcommand
   # names, and the values its options take
   _zhc_text $subs || return 1
-  local text=$REPLY tid=$_zhc_tid
+  local text=$REPLY tid=$_zhc_tid tfile=$_zhc_tfile tkey=$_zhc_tkey
+  local -i tosave=0
+  _zhc_specs_load "$tid" "$tfile" "$tkey" || tosave=1
   if [[ $subcommands == (yes|true|on|1) ]]; then
     _zhc_commands "$text" "$tid"; zhc_cmds=( $reply )
     # A tool that prints its own zsh completion ("tool completion zsh")
@@ -1718,6 +1784,7 @@ _zhc_options() {
       _zhc_vs_sargs[$tid]=${(pj:\0:)sargs} _zhc_vs_vargs[$tid]=${(pj:\0:)vargs}
     fi
   fi
+  (( tosave )) && _zhc_specs_save "$text" "$tid" "$tfile" "$tkey"
 
   # Complete as if "cmd sub" were the command: _call_program evals the help
   # call, so it runs "cmd sub --help", and _arguments keeps a separate cache

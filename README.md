@@ -440,7 +440,10 @@ Tab, without restarting the shell. A help call that timed out is not kept.
 
 Options read from man pages are kept there too (`man%<page>`), keyed by the
 man page file and its mtime, size and inode, so a new shell doesn't render the
-page again; an updated man page is re-read. And as soon as you have typed a
+page again; an updated man page is re-read. What is read from a kept page or
+help output (subcommands, argument kinds, option values) is kept next to it
+(`<file>.specs`), so the first Tab in a new shell doesn't read a long page
+again; it is used only with the same version of the plugin. And as soon as you have typed a
 command without a completion of its own and a space, its man page is read in
 the background, so even the first Tab finds it ready
 (`zstyle ':zhc:*' prefetch no` turns that off; nothing is run either way).
