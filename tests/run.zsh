@@ -1032,6 +1032,12 @@ out=$(print -l 1 '' '' '' '' '' '' '' | zcmd "zhc setup")
 check "setup: with man only, ask and sandbox aren't asked (nor kept)" $(( ! $? ))
 zcmd "zhc setup reset" >/dev/null
 [[ ! -e $cfg ]]; check "setup reset: removes the file" $(( ! $? ))
+command rm -f $tmp/.config/zsh-help-complete/.setup-hint
+hint() { env -i HOME=$tmp PATH=$tpath zsh -f -i -c "autoload -U compinit; compinit -u -d $tmp/zcd-hint; source $root/zsh-help-complete.plugin.zsh; _zhc_setup_hint" 2>&1 }
+out=$(hint)
+check "setup hint: shown once when there is no setup file" $(( ${#${(M)out:#*run \'zhc setup\' to choose*}} ))
+out=$(hint)
+check "setup hint: not again" $(( ! ${#${(M)out:#*zhc setup*}} ))
 
 complete_line 1 'fakedanger --'
 [[ -e $tmp/RAN ]]; check "denylisted command is not run with --help" $?

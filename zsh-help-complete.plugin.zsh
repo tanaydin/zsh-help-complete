@@ -29,6 +29,7 @@
 #   zstyle ':zhc:*' history-options no          # don't put the options used most first (default: 5)
 #   zstyle ':zhc:' warm-on-start 20           # zhc warm 20 in the background, once a day (default: off)
 #   zstyle ':zhc:*' deprecated show            # offer deprecated and obsolete options too (default: hide)
+#   zstyle ':zhc:' setup-hint no              # don't point out zhc setup (once, without a setup file)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' fish no                   # don't read fish completion files (read after man pages)
@@ -1240,6 +1241,21 @@ _zhc_warm_hook() {
   return 0
 }
 add-zsh-hook precmd _zhc_warm_hook
+
+# Once, before the first prompt of the first interactive shell with the
+# plugin and no zhc setup file: a line pointing to zhc setup. The
+# .setup-hint file next to it says it was shown. zstyle setup-hint no.
+_zhc_setup_hint() {
+  add-zsh-hook -d precmd _zhc_setup_hint
+  [[ -o interactive ]] || return 0
+  zstyle -T ':zhc:' setup-hint || return 0
+  local d=${XDG_CONFIG_HOME:-$HOME/.config}/zsh-help-complete
+  [[ -e $d/config.zsh || -e $d/.setup-hint ]] && return 0
+  _zhc_mkdir $d && : >| $d/.setup-hint 2>/dev/null || return 0
+  print -r -- "zsh-help-complete: run 'zhc setup' to choose the main settings (shown once)"
+  return 0
+}
+add-zsh-hook precmd _zhc_setup_hint
 
 # Other completion settings that work against this plugin, for zhc doctor:
 # reply gets, for each, a line saying what it is and one saying how to turn

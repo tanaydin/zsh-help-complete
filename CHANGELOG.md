@@ -3,6 +3,14 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
+## Unreleased
+
+### Added
+- **A hint to run `zhc setup`**, once, in the first interactive shell with the plugin and no setup file. `zstyle ':zhc:' setup-hint no` turns it off.
+
+### Fixed
+- A test that failed now and then on DragonFly BSD, where the line is redrawn after completing it.
+
 ## 0.12.0 (2026-12-04)
 
 ### Added

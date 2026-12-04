@@ -483,7 +483,8 @@ a shell starts, deprecated options, long descriptions, environment
 variables, fish files and tldr pages. The answers are written as zstyle
 lines to `~/.config/zsh-help-complete/config.zsh`, which the plugin reads
 when it is loaded, and apply at once; zstyle lines in `~/.zshrc` after the
-plugin still win. `zhc setup reset` removes the file.
+plugin still win. `zhc setup reset` removes the file. Until there is one,
+the first shell with the plugin says so once (`zstyle ':zhc:' setup-hint no`).
 
 All settings can also be set by hand with zstyle.
 The context is `:zhc:cmd:<command name>`: `:zhc:*` applies to every command,
