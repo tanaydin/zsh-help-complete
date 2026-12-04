@@ -269,6 +269,12 @@ Options written `--[no-]color` or `--cache/--no-cache` give both names.
 Options whose description says they can be repeated ("can be repeated",
 "may be given more than once") are offered again after use.
 
+The options you use most come first: `rsync -<Tab>` lists those the shell
+histories (zsh, bash, fish) show you use with rsync, most used first, as a
+group of their own ("used most"), then all of them as usual. At most five,
+only options its help or man page has, and per subcommand (`git commit`).
+`zstyle ':zhc:*' history-options 3` changes how many, `no` turns it off.
+
 Options that exclude each other aren't offered once one is on the line:
 the names of one option (`-v, --verbose`: after `-v`, `--verbose` isn't
 offered), `--X` and `--no-X`, and options whose description says so

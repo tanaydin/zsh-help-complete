@@ -850,6 +850,16 @@ complete_line 1 'fakeexcl --safe --fa'
 check "exclusions: 'cannot be used with --safe' works both ways" $(( ! ${out[(I)*fakeexcl --safe --fast*]} ))
 complete_line 1 'fakeexcl --fa'
 check "exclusions: without --safe, --fast completes" $(( ${out[(I)*fakeexcl --fast*]} ))
+# The options used most (shell history) come first, only real ones
+print -rl -- ': 1:0;fakeexcl --fast' ': 2:0;fakeexcl --fast x' ': 3:0;fakeexcl --color' \
+  ': 4:0;fakeexcl --fast=1' ': 5:0;fakeexcl --typo' > $tmp/.zsh_history
+complete_line 1 'fakeexcl --'
+i=${#${out%%--fast*}} j=${#${out%%--color*}} k=${#${out%%--no-color*}}
+check "history options: --fast (3 times), then --color, first; not --typo" $(( i < j && j < k && ! ${out[(I)*--typo*]} ))
+complete_line 1 'fakeexcl --' 6 "zstyle ':zhc:*' history-options no"
+i=${#${out%%--fast*}} j=${#${out%%--color*}}
+check "history-options no: in the usual order" $(( j < i ))
+command rm -f $tmp/.zsh_history
 complete_line 1 'fakeexcl --' 6 "zstyle ':zhc:*' max-desc 12"
 check "max-desc 12: a long description is cut, with …" $(( ${out[(I)*go fast*ca…*]} && ! ${out[(I)*with --safe*]} ))
 complete_line 1 'fakeexcl --'

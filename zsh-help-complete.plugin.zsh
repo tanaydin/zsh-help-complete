@@ -25,6 +25,7 @@
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
 #   zstyle ':zhc:*' max-desc 80                 # cut long descriptions (first sentence, 80 characters)
 #   zstyle ':zhc:' history-files ~/.zsh_history   # what zhc warm reads (default: zsh, bash, fish)
+#   zstyle ':zhc:*' history-options no          # don't put the options used most first (default: 5)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' fish no                   # don't read fish completion files (read after man pages)
@@ -1267,16 +1268,23 @@ _zhc_conflicts() {
 # zhc allow|deny|forget <command>...  zhc list  zhc cache [list|prune|clear]
 # zhc explain <command> [subcommand...]  zhc install-completion <command>
 # zhc generate [--print] <command>  zhc doctor
-# reply = the commands in the shell histories (zsh: $HISTFILE or
-# ~/.zsh_history; bash: $HISTFILE_BASH or ~/.bash_history; fish:
-# fish_history), most used first: each line's first word after "sudo",
-# "env", "time" and the like and VAR=value assignments. zstyle history-files
-# replaces the list. Only read, here.
-_zhc_history_cmds() {
+# The shell histories (zsh: $HISTFILE or ~/.zsh_history; bash:
+# $HISTFILE_BASH or ~/.bash_history; fish: fish_history; the last 10000
+# lines of each), read once per shell: how often each command was used
+# (_zhc_hist_cmds) and, for each command and "command subcommand", its
+# options, most used first (_zhc_hist_opts, NUL-separated). A line's command
+# is its first word after "sudo", "env", "time" and the like and VAR=value
+# assignments; "--opt=value" counts as --opt. zstyle history-files replaces
+# the list of files. Only read, here.
+typeset -gA _zhc_hist_cmds _zhc_hist_opts
+typeset -gi _zhc_hist_loaded=0
+_zhc_history_load() {
+  (( _zhc_hist_loaded )) && return
+  _zhc_hist_loaded=1
   setopt localoptions extendedglob
-  local f line w
-  local -a files words
-  local -A n
+  local f line w k o
+  local -a files words lines
+  local -A oc
   if ! zstyle -a ':zhc:' history-files files; then
     files=( ${HISTFILE:-$HOME/.zsh_history} ${HISTFILE_BASH:-$HOME/.bash_history}
             ${XDG_DATA_HOME:-$HOME/.local/share}/fish/fish_history )
@@ -1284,7 +1292,8 @@ _zhc_history_cmds() {
   for f in ${(u)~files}; do
     [[ -r $f && -f $f ]] || continue
     # (zsh writes "metafied" bytes; a line that isn't text is skipped)
-    for line in "${(@f)$(<$f)}"; do
+    lines=( "${(@f)$(<$f)}" )
+    for line in "${(@)lines[$(( $#lines > 10000 ? $#lines - 9999 : 1 )),-1]}"; do
       case $line in
         (\#[0-9]*) continue ;;                 # bash timestamps
         (": "<->:<->\;*) line=${line#*\;} ;;   # zsh extended history
@@ -1297,12 +1306,63 @@ _zhc_history_cmds() {
       done
       w=${words[1]}
       [[ $w == [[:alnum:]][[:alnum:]_.+-]# ]] || continue
-      (( n[$w]++ ))
+      (( _zhc_hist_cmds[$w]++ ))
+      # its options, for the command and for "command subcommand"
+      k=$w
+      [[ $words[2] == [[:alnum:]][[:alnum:]_.:-]# ]] && k+=" $words[2]"
+      for o in ${(M)words[2,-1]:#-*}; do
+        [[ $o == -- ]] && break
+        o=${o%%=*}
+        [[ $o == -(-|)[[:alnum:]][[:alnum:]_-]# ]] || continue
+        (( oc[$w|$o]++ ))
+        [[ $k != $w ]] && (( oc[$k|$o]++ ))
+      done
     done
   done
-  reply=( ${(k)n} )
+  # per command, its options most used first
+  local -A per
+  for k in ${(k)oc}; do
+    per[${k%|*}]+="${(l:8::0:)oc[$k]} ${k##*|}"$'\0'
+  done
+  for k in ${(k)per}; do
+    _zhc_hist_opts[$k]=${(pj:\0:)${${(On)${(ps:\0:)per[$k]}}#* }}
+  done
+}
+
+# reply = the commands in the shell histories, most used first
+_zhc_history_cmds() {
+  setopt localoptions extendedglob
+  _zhc_history_load
+  reply=( ${(k)_zhc_hist_cmds} )
   # most used first, then by name
-  reply=( ${${(On)${(@)reply/(#m)*/${(l:8::0:)n[$MATCH]} $MATCH}}#* } )
+  reply=( ${${(On)${(@)reply/(#m)*/${(l:8::0:)_zhc_hist_cmds[$MATCH]} $MATCH}}#* } )
+}
+
+# The options of the command being completed (with its subcommands, $@)
+# used most in the shell histories, offered first as a group of their own
+# ("used most") when the word is "-" or "--": at most 5 (zstyle
+# history-options: a number, or no), and only options its help or man page
+# ($1) has.
+_zhc_history_offer() {
+  setopt localoptions extendedglob
+  local text=$1 key=$2 ctx=$3 n o
+  local -a opts
+  zstyle -s $ctx history-options n || n=5
+  [[ $n == <1-> ]] || return 1
+  [[ $PREFIX == (-|--) && -z $SUFFIX ]] || return 1
+  _zhc_history_load
+  [[ -n $_zhc_hist_opts[$key] ]] || return 1
+  # (an option must be one the text names: no typos, no other tool's)
+  local -A known
+  for o in ${(M)${=${text//[,=\[\]\(\)<>|\/]/ }}:#-*}; do known[$o]=1; done
+  for o in ${(ps:\0:)_zhc_hist_opts[$key]}; do
+    (( $#opts >= n )) && break
+    [[ $o == ${PREFIX}* ]] && (( ${+known[$o]} )) || continue
+    opts+=( $o )
+  done
+  (( $#opts )) || return 1
+  local expl
+  _wanted -V history-options expl 'used most' compadd -Q -- $opts
 }
 
 # zhc warm [N]: read now what the first Tab would read, for the N (50)
@@ -2194,9 +2254,13 @@ _zhc_options() {
   # "pattern:descr:action" would give every option a mandatory argument.
   # After "--": values of options with listed choices, then directories and
   # files for options whose value is named like DIR, FILE or PATH.
+  # The options used most first (from the shell histories)
+  local -i hret=1
+  _zhc_history_offer "$text" "${cmd:t}${subs:+ $subs[1]}" "$ctx" && hret=0
   _arguments -s "${posargs[@]}" "${sargs[@]}" -- "${iargs[@]}" "${vargs[@]}" \
     '*=*(DIR|dir)*:directory:_files -/' '*=*(FILE|file|PATH|path)*:file:_files'
   ret=$?
+  (( hret )) || ret=0
   if (( $#subs )); then
     words=( "${owords[@]}" ); CURRENT=$ocur
   fi
