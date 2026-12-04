@@ -3,7 +3,7 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
-## Unreleased
+## 0.11.0 (2026-12-04)
 
 ### Added
 - **`zhc explain`** lists the option values whose kind is read from their description (`--cache (directories)`) and the deprecated options left out.
