@@ -198,7 +198,11 @@ result:      nothing; man only (the default) never runs a program.
              To read its --help: zstyle ':zhc:cmd:mytool' man yes
 ```
 
-With `man yes` it also shows the script check, the sandbox, the cache file
+When options come from a man page, fish file or tldr page it also lists
+the values whose kind is read from their description (`values: from the
+description: --cache (directories)`) and the deprecated options left out,
+so a wrong guess can be seen and turned off. With `man yes` it also shows
+the script check, the sandbox, the cache file
 and your answer. When the default `man only` finds no man page, the
 completion list says so too.
 

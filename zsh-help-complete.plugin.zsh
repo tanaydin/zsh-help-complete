@@ -778,6 +778,21 @@ _zhc_explain() {
     print -r -- "result:      options from the $v; nothing is run"
     _zhc_posaction "$text"
     [[ -n $REPLY ]] && print -r -- "arguments:   $REPLY (from the SYNOPSIS or Usage line)"
+    # value kinds read from descriptions, and options left out
+    local -a sargs vargs kn
+    local kv
+    _zhc_vk_notes=()
+    _zhc_value_specs "$text"
+    for kv in $_zhc_vk_notes; do
+      case ${kv#*:} in
+        ('_files -/') v=directories ;; (_files) v=files ;; (_hosts) v=hosts ;;
+        (_urls) v=URLs ;; (_users) v=users ;; (_ports) v=ports ;; (*) v=${kv#*:} ;;
+      esac
+      kn+=( "${kv%%:*} ($v)" )
+    done
+    (( $#kn )) && print -r -- "values:      from the description: ${(j:, :)kn[1,8]}${kn[9]:+, ...}"
+    _zhc_deprecated "$text"
+    (( $#reply )) && print -r -- "left out:    ${(j:, :)reply[1,8]}${reply[9]:+, ...} (deprecated or obsolete; zstyle deprecated show)"
     _zhc_envvars "$text"
     (( $#reply )) && print -r -- "environment: ${#reply} variables: ${(j:, :)${(@)reply[1,8]%%:*}}${reply[9]:+, ...} (completed before the command: NAME<Tab> ${cmd:t})"
     _zhc_commands "$text"
@@ -2118,6 +2133,9 @@ _zhc_value_specs() {
     else
       # DIR, FILE, HOST, USER, URL, PORT ...
       _zhc_value_kind "$arg" "$d"; act=${REPLY:- }
+      # (for zhc explain: the kinds that come from a description)
+      [[ -n $REPLY && $_zhc_vk_src == description ]] \
+        && _zhc_vk_notes+=( "${o:-${names[1]:-$optpart}}:$REPLY" )
     fi
     [[ -n $o && $act != ' ' ]] && vargs+=( "$o(|\\[)=*:${o#--}:$act" )
     [[ $arg == \{* || -z $arg ]] && arg=value
@@ -2447,10 +2465,14 @@ _zhc_env_kind() {
 # from the value's name (DIR, FILE, HOST, ...), else from the first sentence
 # of the description, unless the name says it's a number, a size, a mode
 # or the like ("--max-filesize SIZE  Maximum file size" isn't a file).
+typeset -g _zhc_vk_src
+typeset -ga _zhc_vk_notes
 _zhc_value_kind() {
   setopt localoptions extendedglob
+  _zhc_vk_src=name
   _zhc_kind "$1" loose
   [[ -n $REPLY ]] && return
+  _zhc_vk_src=description
   local w=${(L)${${1#<}%>}}
   [[ $w == ([^a-z]#(num|number|n|count|size|bytes|seconds|secs|sec|time|timeout|duration|rate|level|mode|format|fmt|lines|depth|limit|max|min|width|height|retries|percent|int|integer|float|speed|len|length|days|hours|minutes|ms|kb|mb|when|type|kind|style|color|policy|algo|algorithm|method|lang|locale)[^a-z]#|<->) ]] && return
   # Only what the description starts with says what the value is

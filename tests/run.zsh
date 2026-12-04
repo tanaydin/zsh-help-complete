@@ -879,6 +879,24 @@ check "deprecated: (deprecated) and Obsolete. are left out; 'replaces the deprec
   $(( ${out[(I)*--new*]} && ${out[(I)*--keep*]} && ! ${out[(I)*--legacy*]} && ! ${out[(I)*the old way*]} ))
 complete_line 1 'fakedep --' 6 "zstyle ':zhc:*' deprecated show"
 check "deprecated show: they are offered" $(( ${out[(I)*the old way*]} && ${out[(I)*--legacy*]} ))
+if (( mantests )); then
+  cat > $tmp/man/man1/fakekindm.1 <<'X'
+.TH FAKEKINDM 1
+.SH NAME
+fakekindm \- test program
+.SH OPTIONS
+.TP
+\fB\-\-cache\fR \fISTRING\fR
+Directory to keep downloads in
+.TP
+\fB\-\-old\fR
+the old way (deprecated)
+X
+  print -r -- '#!/bin/sh' > $tmp/bin/fakekindm; chmod +x $tmp/bin/fakekindm
+  out=$(zcmd "zhc explain fakekindm")
+  [[ $out == *"values:      from the description: --cache (directories)"* && $out == *"left out:    --old (deprecated"* ]]
+  check "explain: value kinds read from descriptions, and the deprecated options left out" $(( ! $? ))
+fi
 complete_line 1 'fakedep --' 6 "zstyle ':zhc:*' ignore '--kee*'"
 check "ignore: options matching the patterns aren't offered" $(( ${out[(I)*--new*]} && ! ${out[(I)*keep it*]} ))
 
