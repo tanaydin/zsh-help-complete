@@ -6,6 +6,10 @@ on:
   pull_request:
     paths-ignore: ['**.md', 'assets/**', 'LICENSE', '.github/ISSUE_TEMPLATE/**']
   workflow_dispatch:
+  # Daily on main: GitHub at times delays or drops push events, and the
+  # systems tested (distributions, BSDs, Homebrew) change without a push
+  schedule:
+    - cron: '17 4 * * *'
 
 # A newer push to the same branch cancels the run still going for the older one
 concurrency:
