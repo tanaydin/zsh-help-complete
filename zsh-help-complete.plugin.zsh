@@ -1266,6 +1266,39 @@ _zhc_conflicts() {
 # zhc allow|deny|forget <command>...  zhc list  zhc cache [list|prune|clear]
 # zhc explain <command> [subcommand...]  zhc install-completion <command>
 # zhc generate [--print] <command>  zhc doctor
+# zhc stats: what is in the cache (man pages, help output, parsed .specs,
+# their size), the answers given, and what this shell has read from where.
+_zhc_stats() {
+  setopt localoptions extendedglob
+  local dir f line
+  local -i nman=0 nhelp=0 nspecs=0 bytes=0 nallow=0 ndeny=0
+  local -a st
+  zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
+  dir=${~dir}
+  zmodload -F zsh/stat b:zstat 2>/dev/null
+  for f in $dir/*(N.); do
+    case ${f:t} in
+      (*.specs) (( nspecs++ )) ;;
+      (man%*)   (( nman++ )) ;;
+      (*)       (( nhelp++ )) ;;
+    esac
+    zstat -A st +size -- $f 2>/dev/null && (( bytes += st[1] ))
+  done
+  print -r -- "cache:        $dir"
+  print -r -- "  man pages:    $nman"
+  print -r -- "  help output:  $nhelp"
+  print -r -- "  parsed:       $nspecs (.specs: the first Tab in a new shell reads these)"
+  print -r -- "  size:         $(( (bytes + 1023) / 1024 )) KB"
+  _zhc_decisions_file
+  if [[ -r $REPLY ]]; then
+    for line in "${(@f)$(<$REPLY)}"; do
+      case $line in (allow$'\t'*) (( nallow++ )) ;; (deny$'\t'*) (( ndeny++ )) ;; esac
+    done
+  fi
+  print -r -- "answers:      $nallow allowed, $ndeny denied ($REPLY)"
+  print -r -- "this shell:   ${#_zhc_man_cache} man pages, ${#_zhc_fish_cache} fish files, ${#_zhc_tldr_cache} tldr pages read; ${#_zhc_vs_sargs} texts parsed"
+}
+
 zhc() {
   setopt localoptions extendedglob
   local action=$1 c dir; shift
@@ -1295,6 +1328,8 @@ zhc() {
       _zhc_generate "$@" ;;
     doctor)
       _zhc_doctor ;;
+    stats)
+      _zhc_stats ;;
     cache)
       zstyle -s ':zhc:' cache-dir dir || dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh-help-complete
       dir=${~dir}
@@ -1341,7 +1376,7 @@ zhc() {
     *)
       print -u2 "usage: zhc allow|deny|forget <command>...  |  zhc list  |  zhc explain <command> [subcommand...]"
       print -u2 "       zhc install-completion <command>  |  zhc generate [--print] <command>"
-      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor  |  zhc fixes [list|clear]"
+      print -u2 "       zhc cache [list|prune|clear]  |  zhc doctor  |  zhc stats  |  zhc fixes [list|clear]"
       return 2 ;;
   esac
 }
@@ -2250,6 +2285,7 @@ _zhc_zhc() {
     'install-completion:install the zsh completion a tool prints itself'
     'cache:list, prune or clear the cache'
     'doctor:show what the plugin can use here, and conflicts to turn off'
+    'stats:show what is cached, the answers given and what this shell read'
     'fixes:list or clear the conflicts turned off with zhc doctor'
   )
   if (( CURRENT == 2 )); then
@@ -2274,6 +2310,7 @@ _zhc_zhc() {
       fi ;;
     (fixes)
       (( CURRENT == 3 )) && compadd list clear ;;
+    (stats) ;;
     (cache)
       local -a cacts=(
         'list:list the cached commands'

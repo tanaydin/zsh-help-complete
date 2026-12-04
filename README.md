@@ -154,6 +154,7 @@ zhc cache clear               # remove the cache
 zhc install-completion mytool # install mytool's own zsh completion (see below)
 zhc generate mytool           # write a zsh completion from what is read (see below)
 zhc doctor                    # what the plugin can use here: zsh, man, sandbox, fish, ...
+zhc stats                     # what is cached and how big, the answers, what this shell read
 ```
 
 `zhc doctor` also points out other completion settings that hide or slow

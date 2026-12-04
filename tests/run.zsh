@@ -813,6 +813,10 @@ check "fixes: conflicts turned off with zhc doctor stay off in new shells; zhc f
 mkdir -p $tmp/.cache/zsh-help-complete; touch $tmp/.cache/zsh-help-complete/man%zzcached
 out=$(zcmd "zhc cache list")
 check "cache list: lists the cached commands" $(( ${#${(M)out:#*zzcached*}} ))
+out=$(zcmd "zhc stats")
+[[ $out == *"cache:        $tmp/.cache/zsh-help-complete"* && $out == *"man pages:    "<1->* \
+   && $out == *"size:         "<1->" KB"* && $out == *"answers:      "<->" allowed, "<->" denied"* && $out == *"this shell:"* ]]
+check "stats: cache counts and size, answers, this shell" $(( ! $? ))
 out=$(zcmd "zhc cache clear")
 check "cache clear: removes the cache" $(( ! $(ls $tmp/.cache/zsh-help-complete 2>/dev/null | wc -l) ))
 
