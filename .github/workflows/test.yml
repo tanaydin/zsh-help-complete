@@ -45,6 +45,13 @@ jobs:
       - name: Run tests
         run: zsh -f tests/run.zsh
 
+      # How long reading the corpus takes (first Tab) and a later Tab: a
+      # warning, not a failure, as shared runners vary
+      - name: Benchmark
+        env:
+          BENCH_MAX_MS: 4000
+        run: zsh -f tests/bench.zsh
+
   # Other Linux distributions, in containers. Their zsh, man (man-db or
   # mandoc), sed, timeout and col differ. --privileged lets bwrap create
   # its namespaces inside the container, so the sandbox is tested too.

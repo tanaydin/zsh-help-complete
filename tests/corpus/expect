@@ -1,0 +1,39 @@
+# Real help output (captured with LC_ALL=C COLUMNS=100 from the tool and
+# version named in the file's first lines). Each test types
+#   <tool> <typed><Tab>
+# where <tool> runs "cat <tool>.txt", and checks that the listed words
+# appear in the completion (a word starting with ! must not appear).
+# zsh lists matches only when the typed word is already their common
+# prefix, so "typed" ends there. "tool (5.9)" runs only on zsh 5.9+.
+# The files in tests/files include the directory adir and the file adfile.txt.
+#
+# tool               | typed                   | expected
+ls                   | --group-d               | --group-directories-first
+ls (5.9)             | --color=                | always auto never
+ls                   | --sort=                 | none size time version extension width
+ls                   | --quoting-style=shell-  | shell-always shell-escape shell-escape-always
+ls                   | -I x --hide             | --hide --hide-control-chars
+tar                  | --format=               | gnu oldgnu pax posix ustar v7
+tar                  | -H p                    | pax posix
+ugrep                | -C 3 --cou              | --count
+ugrep                | --colo                  | --color --colors !invalid
+curl                 | --alt-svc x --compr     | --compressed
+curl                 | --capath a              | adir !adfile
+python-http-server   | --dire                  | --directory
+python-http-server   | -d a                    | adir !adfile
+python-http-server   | -b 0.0.0.0 --prot       | --protocol
+pip-install          | --src a                 | adir !adfile
+pip-install          | -r ad                   | adfile adir
+uv-pip-install       | --python-pl             | --python-platform
+cargo-build          | --message-format h      | human
+cargo-build          | --color a               | auto always
+gh-pr-create         | -B main --dr            | --draft
+gh-pr-create         | --fill-f                | --fill-first
+docker-run           | --cpu-q                 | --cpu-quota
+docker-run           | --cgroupns x --blkio-weight | --blkio-weight --blkio-weight-device
+wget                 | --retry-on-ho           | --retry-on-host-error
+wget                 | -o ad                   | adfile
+jq                   | --raw-o                 | --raw-output
+rg                   | --enc                   | --encoding
+rg                   | -E utf8 --line-r        | --line-regexp
+rsync                | --verb                  | --verbose

@@ -595,6 +595,34 @@ complete_line 1 'fakefish --' 6 "$fish; zstyle ':zhc:*' fish no"
 [[ ! -e $tmp/RAN_FISH && $out != *--verbose* ]]
 check "fish no: the file is not read (and nothing is run)" $(( ! $? ))
 
+# Real help output of common tools (tests/corpus): each runs as zc-<tool>
+# (a name without a man page or completion of its own)
+for f in $root/tests/corpus/*.txt; do
+  print -r -- "#!/bin/sh"$'\n'"# handles --help"$'\n'"cat '$f'" > $tmp/bin/zc-${f:t:r}
+  chmod +x $tmp/bin/zc-${f:t:r}
+done
+typeset -a corpus=( "${(@f)$(<$root/tests/corpus/expect)}" )
+for l in $corpus; do
+  [[ $l == \#* || $l != *\|*\|* ]] && continue
+  tool=${${l%%|*}//[[:space:]]/}
+  # "tool (5.9)": only on zsh 5.9 and later (older zsh gets no values for
+  # "--opt[=ARG]", see _zhc_run)
+  if [[ $tool == *\(5.9\) ]]; then
+    (( zsh59 )) || continue
+    tool=${tool%\(5.9\)}
+  fi
+  typed=${${${${l#*|}%%|*}##[[:space:]]#}%%[[:space:]]#}
+  want=${${l##*|}##[[:space:]]#}
+  complete_line 1 "zc-$tool $typed"
+  ok=1
+  for w in ${=want}; do
+    if [[ $w == !* ]]; then [[ $out == *${w#!}* ]] && ok=0
+    else [[ $out == *$w* ]] || ok=0
+    fi
+  done
+  check "corpus: $tool $typed -> $want" $ok
+done
+
 # A tool's own completion, "tool help sub", usage placeholders
 complete_line 1 'fakegen --gen-'
 check "a tool that prints its own completion is pointed out" $(( ${out[(I)*fakegen can print its own zsh completion*]} ))
