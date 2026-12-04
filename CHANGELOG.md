@@ -6,6 +6,8 @@ All notable changes, newest first. The same notes are on the
 ## Unreleased
 
 ### Added
+- **Environment variables of subcommands**: `GIT_<Tab> git commit` also offers the variables of the `git-commit` man page.
+- **Values of environment variables**: `RSYNC_RSH=<Tab> rsync` completes commands (the man page says it's the shell used as the transport), `FOO_DIR=` / `FOO_HOME=` directories, and hosts, URLs, users and files by name or description; other variables complete as before.
 - **`zstyle ':zhc:*' max-desc N`** cuts long descriptions (man pages such as bwrap's fill the screen) to their first sentence and N characters. Off by default.
 - **`zhc stats`**: what is in the cache (man pages, help output, parsed `.specs`) and its size, the answers given, and how many man pages, fish files and tldr pages this shell has read.
 
@@ -13,8 +15,6 @@ All notable changes, newest first. The same notes are on the
 
 ### Added
 - **Environment variables**: the variables a man page describes (ENVIRONMENT section) are completed before the command, as `NAME=`: `RSYNC_<Tab> rsync ...`, `SSH_A<Tab> ssh ...`. Nothing is run. `zhc explain` lists them; `zstyle ':zhc:*' environment no` turns it off.
-- **Environment variables of subcommands**: `GIT_<Tab> git commit` also offers the variables of the `git-commit` man page.
-- **Values of environment variables**: `RSYNC_RSH=<Tab> rsync` completes commands (the man page says it's the shell used as the transport), `FOO_DIR=` / `FOO_HOME=` directories, and hosts, URLs, users and files by name or description; other variables complete as before.
 - **tldr pages as a source**, after man pages and fish files: the options a tool's tldr page shows in its examples, with their descriptions, read from the cache of a tldr client (tealdeer, tlrc, the Python or Node one). Subcommands with a page of their own are subcommands. Nothing is run. `zstyle ':zhc:*' tldr no` turns it off, `tldr-dirs` sets where to look.
 - **Options that exclude each other**: after `-v`, `--verbose` isn't offered (one option's names), nor `--no-color` after `--color`, nor options whose description says they can't be used together ("mutually exclusive with", "cannot be used with", "conflicts with", "incompatible with"), both ways.
 
