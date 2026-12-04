@@ -785,6 +785,9 @@ check "fixes: conflicts turned off with zhc doctor stay off in new shells; zhc f
 mkdir -p $tmp/.cache/zsh-help-complete; touch $tmp/.cache/zsh-help-complete/man%zzcached
 out=$(zcmd "zhc cache list")
 check "cache list: lists the cached commands" $(( ${#${(M)out:#*zzcached*}} ))
+out=$(zcmd "zhc; print rc=\$?")
+[[ $out == *"usage: zhc"* && $out == *"rc=2"* && $out != *"shift count"* ]]
+check "zhc alone: the usage, no error" $(( ! $? ))
 out=$(zcmd "zhc stats")
 [[ $out == *"cache:        $tmp/.cache/zsh-help-complete"* && $out == *"man pages:    "<1->* \
    && $out == *"size:         "<1->" KB"* && $out == *"answers:      "<->" allowed, "<->" denied"* && $out == *"this shell:"* ]]

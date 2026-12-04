@@ -12,6 +12,7 @@ All notable changes, newest first. The same notes are on the
 - **A hint to run `zhc setup`**, once, in the first interactive shell with the plugin and no setup file. `zstyle ':zhc:' setup-hint no` turns it off.
 
 ### Fixed
+- `zhc` alone printed "shift count must be <= $#" instead of its usage.
 - A test that failed now and then on DragonFly BSD, where the line is redrawn after completing it.
 
 ## 0.12.0 (2026-12-04)

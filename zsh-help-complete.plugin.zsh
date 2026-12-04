@@ -1661,7 +1661,7 @@ _zhc_stats() {
 
 zhc() {
   setopt localoptions extendedglob
-  local action=$1 c dir; shift
+  local action=$1 c dir; (( $# )) && shift
   case $action in
     allow|deny|forget)
       (( $# )) || { print -u2 "usage: zhc $action <command>..."; return 2 }
