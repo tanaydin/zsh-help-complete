@@ -4,13 +4,14 @@
 
 Tab completion of options for **every** command that has no completion
 definition of its own. Pressing Tab on a word starting with `-` reads the
-command's man page (or its fish completion file) and suggests its options;
+command's man page (or its fish completion file, or its tldr page) and
+suggests its options;
 if there are no suggestions, zsh falls back to its normal behavior
 (file/directory completion).
 
 > [!NOTE]
-> **By default only man pages and fish completion files are read: no
-> program is ever run.** Commands with neither (your own scripts, many newer
+> **By default only man pages, fish completion files and tldr pages are
+> read: no program is ever run.** Commands with neither (your own scripts, many newer
 > CLIs) are completed only after you opt in with
 >
 > ```sh
@@ -56,6 +57,13 @@ deploy  -- Deploy it
 $ mytool deploy --env <Tab>
 production  staging
 ```
+
+So are the environment variables a man page describes, typed before the
+command (`RSYNC_<Tab> rsync ...`, see
+[Environment variables](#environment-variables)). Options that exclude each
+other aren't offered once one is on the line: after `-v`, not `--verbose`;
+after `--color`, not `--no-color`. What is read is kept on disk, so the first
+Tab in a new shell is fast too.
 
 ## Safety
 
@@ -517,8 +525,12 @@ name with a real option), `--color[=WHEN]`, completing an option after
 another, executables given by path, help flags, subcommands (nested,
 unlisted words, denylisted subcommands), the styles, stepping in when a
 command's own completion finds nothing (and staying out when it works),
-re-reading an updated tool in the same shell, the file cache, a hanging
-`--help`, the denylist, and the fallback to file completion.
+re-reading an updated tool in the same shell, the file cache and the
+parsed `.specs` kept next to it, options that exclude each other (one option's
+names, `--X`/`--no-X`, "cannot be used with"), tldr pages (both names of
+`{{[-c|--create]}}`, a subcommand's own page, nothing run), environment
+variables from a man page's ENVIRONMENT section, a hanging `--help`, the
+denylist, and the fallback to file completion.
 
 `tests/corpus` holds the real help output of common tools (GNU ls and tar,
 ugrep, curl, wget, rsync, jq, ripgrep, Python's argparse, pip, uv, cargo,
