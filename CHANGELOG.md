@@ -3,7 +3,7 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
-## Unreleased
+## 0.13.0 (2026-12-04)
 
 ### Changed
 - **The shell histories are read again when they change** (looked at once a minute at most), so what you typed since the shell started counts too.
