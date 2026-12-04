@@ -842,6 +842,10 @@ complete_line 1 'fakeexcl --safe --fa'
 check "exclusions: 'cannot be used with --safe' works both ways" $(( ! ${out[(I)*fakeexcl --safe --fast*]} ))
 complete_line 1 'fakeexcl --fa'
 check "exclusions: without --safe, --fast completes" $(( ${out[(I)*fakeexcl --fast*]} ))
+complete_line 1 'fakeexcl --' 6 "zstyle ':zhc:*' max-desc 12"
+check "max-desc 12: a long description is cut, with …" $(( ${out[(I)*go fast*ca…*]} && ! ${out[(I)*with --safe*]} ))
+complete_line 1 'fakeexcl --'
+check "without max-desc the whole description is shown" $(( ${out[(I)*cannot be used with --safe*]} ))
 
 # tldr pages: options from a tldr client's cache, nothing run
 cat > $tmp/bin/fakeldr <<X

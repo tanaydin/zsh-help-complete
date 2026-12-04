@@ -474,6 +474,7 @@ zstyle ':zhc:*' fallback no                     # leave commands with their own 
 zstyle ':zhc:*' ignore '--foo*'                 # option patterns to drop (default none)
 zstyle ':zhc:*' cache no                        # don't keep help output and man pages in files
 zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete  # where it is kept (default)
+zstyle ':zhc:*' max-desc 80                     # cut long descriptions to their first sentence and 80 characters
 zstyle ':zhc:*' enabled no                      # disable
 ```
 

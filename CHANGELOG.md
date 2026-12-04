@@ -3,6 +3,11 @@
 All notable changes, newest first. The same notes are on the
 [releases page](https://github.com/tanaydin/zsh-help-complete/releases).
 
+## Unreleased
+
+### Added
+- **`zstyle ':zhc:*' max-desc N`** cuts long descriptions (man pages such as bwrap's fill the screen) to their first sentence and N characters. Off by default.
+
 ## 0.8.0 (2026-12-04)
 
 ### Added

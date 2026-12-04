@@ -23,6 +23,7 @@
 #   zstyle ':zhc:*' fallback no               # don't step in when a command's own completion finds nothing
 #   zstyle ':zhc:*' cache no                  # don't keep parsed help output and man pages in files
 #   zstyle ':zhc:*' cache-dir ~/.cache/zsh-help-complete   # where they are kept (default)
+#   zstyle ':zhc:*' max-desc 80                 # cut long descriptions (first sentence, 80 characters)
 #   zstyle ':zhc:*' man yes                   # man page first, else run the command's --help (default: only, never run)
 #   zstyle ':zhc:*' man no                    # don't read man pages: always run --help
 #   zstyle ':zhc:*' fish no                   # don't read fish completion files (read after man pages)
@@ -1950,6 +1951,24 @@ _zhc_value_specs() {
   done
 }
 
+# zstyle max-desc N: the descriptions in the caller's sargs are cut to their
+# first sentence and to N characters ("…" marks a cut), for man pages whose
+# descriptions fill the screen.
+_zhc_cut_descs() {
+  setopt localoptions extendedglob
+  local -i n=$1 k
+  local d
+  for (( k = 1; k <= $#sargs; k++ )); do
+    # "(excl)*--opt=[description]:value:action": the first [...] after the
+    # exclusion list (a description has no brackets: they became parens)
+    [[ $sargs[k] == (#b)((\([^\)]#\)|)[^\[]#)\[([^\]]#)\](*) ]] || continue
+    d=$match[3]
+    [[ $d == *.\ * ]] && d=${d%%.\ *}.
+    (( $#d > n )) && d=${d[1,n-1]}…
+    sargs[k]="$match[1][$d]$match[4]"
+  done
+}
+
 # Completes the options of words[1] from its help output. Returns non-zero
 # when the plugin does not apply (disabled, denylisted, not an option word...)
 # or nothing was suggested.
@@ -2049,6 +2068,9 @@ _zhc_options() {
     fi
   fi
   (( tosave )) && _zhc_specs_save "$text" "$tid" "$tfile" "$tkey"
+  # (after the specs are kept: changing the style needs no new parsing)
+  local maxd
+  zstyle -s $ctx max-desc maxd && [[ $maxd == <1-> ]] && _zhc_cut_descs $maxd
 
   # Complete as if "cmd sub" were the command: _call_program evals the help
   # call, so it runs "cmd sub --help", and _arguments keeps a separate cache
