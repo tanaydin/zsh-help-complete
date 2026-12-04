@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # (x86_64 and ARM64 Linux; ARM and Intel macOS)
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-13]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -74,6 +75,23 @@ jobs:
           - name: alpine (busybox, mandoc)
             image: alpine:latest
             install: apk add zsh mandoc python3 util-linux bubblewrap
+          - name: debian oldstable
+            image: debian:oldstable
+            install: apt-get update && apt-get install -y --no-install-recommends zsh man-db python3 bsdextrautils bubblewrap
+          - name: rocky linux 9 (RHEL)
+            image: rockylinux:9
+            install: dnf install -y zsh man-db python3 util-linux findutils diffutils bubblewrap
+          - name: amazon linux 2023
+            image: amazonlinux:2023
+            install: dnf install -y zsh man-db python3 util-linux findutils diffutils tar gzip
+            # (no bubblewrap package there: the tests run without a sandbox)
+            nosandbox: true
+          - name: void linux
+            image: ghcr.io/void-linux/void-glibc:latest
+            install: |
+              xbps-install -Syu xbps
+              xbps-install -Syu
+              xbps-install -y zsh man-db python3 util-linux bubblewrap tar gzip
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     container:
@@ -81,7 +99,7 @@ jobs:
       options: --privileged
     timeout-minutes: 15
     env:
-      ZHC_REQUIRE_SANDBOX: 1
+      ZHC_REQUIRE_SANDBOX: ${{ matrix.nosandbox && '' || '1' }}
     steps:
       - name: Install packages
         run: ${{ matrix.install }}
@@ -153,6 +171,45 @@ jobs:
         with:
           usesh: true
           prepare: pkg install -y zsh python3
+          run: ${{ env.TESTS }}
+
+  # Solaris and illumos (OmniOS), in VMs. Experimental: their userland and
+  # packages differ the most among the Unix systems, so a failure doesn't
+  # fail CI yet.
+  sunos:
+    if: github.event_name != 'pull_request'
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [solaris, omnios]
+    name: ${{ matrix.os }} (experimental)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TESTS: |
+        PATH=/usr/gnu/bin:/opt/ooce/bin:$PATH:/usr/local/bin
+        zsh --version
+        s=0; ZHC_TRACE=1 zsh -f tests/run.zsh || s=$?
+        echo "tests/run.zsh exited with status $s"
+        exit $s
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Solaris
+        if: matrix.os == 'solaris'
+        uses: vmactions/solaris-vm@v1
+        with:
+          usesh: true
+          prepare: pkg install shell/zsh runtime/python-311 || true
+          run: ${{ env.TESTS }}
+
+      - name: OmniOS
+        if: matrix.os == 'omnios'
+        uses: vmactions/omnios-vm@v1
+        with:
+          usesh: true
+          prepare: pkg install shell/zsh runtime/python-312 || true
           run: ${{ env.TESTS }}
 
   # Windows: zsh under MSYS2 (Cygwin based). Experimental: zpty, man and
