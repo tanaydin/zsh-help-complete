@@ -878,6 +878,12 @@ where fakeenv keeps its files
 .TP
 .B FAKEENV_DEBUG
 print debug output
+.TP
+.B FAKEENV_TRANSPORT
+the shell used as the transport
+.TP
+.B FAKEENV_PROXY
+a proxy to go through
 X
   print -r -- "#!/bin/sh"$'\n'"touch $tmp/RAN_ENV" > $tmp/bin/fakeenv; chmod +x $tmp/bin/fakeenv
   envm="export MANPATH=$tmp/man; $nom"
@@ -901,6 +907,13 @@ X
   check "environment: a word without a man page of its own adds nothing" $(( ! ${out[(I)*FAKEENV_SUBVAR*]} ))
   zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_HOME=a' 6 "$envm"
   check "environment: FAKEENV_HOME=a<Tab> (where it keeps its files) completes directories only" $(( ${out[(I)*FAKEENV_HOME=adir/*]} ))
+  print -r -- '#!/bin/sh' > $tmp/bin/zzenvcmd; chmod +x $tmp/bin/zzenvcmd
+  zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_TRANSPORT=zzenv' 6 "$envm"
+  check "environment: a value described as 'the shell used' completes commands" $(( ${out[(I)*FAKEENV_TRANSPORT=zzenvcmd*]} ))
+  zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_PROXY=htt' 6 "$envm"
+  check "environment: *_PROXY completes URLs (htt -> http, as of http/https)" $(( ${out[(I)*FAKEENV_PROXY=http*]} ))
+  zterm=xterm complete_line 1 $' fakeenv\C-aFAKEENV_DEBUG=adf' 6 "$envm"
+  check "environment: a value the description says nothing about completes files" $(( ${out[(I)*FAKEENV_DEBUG=adfile.txt*]} ))
   complete_line 1 'fakeenv --qu' 6 "$envm"
   for i in {1..30}; do [[ -e $tmp/.cache/zsh-help-complete/man%fakeenv.specs ]] && break; sleep 0.1; done
   [[ ${out[(I)*fakeenv --quiet*]} -gt 0 && $(head -1 $tmp/.cache/zsh-help-complete/man%fakeenv.specs 2>/dev/null) == s1\|* ]]
