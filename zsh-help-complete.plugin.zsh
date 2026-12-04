@@ -2268,7 +2268,7 @@ _zhc_value_kind() {
 _zhc_desc_kind() {
   setopt localoptions extendedglob
   local d=" ${(L)1} "
-  d=${d//(user[- ]agent|host[- ]header|host[- ]key|port[- ]forward*)/ }
+  d=${d//((user|host)[- ](agent|header|key|defined|specified|supplied|provided|consent|interaction|space)|port[- ]forward*)/ }
   REPLY=
   case $d in
     (*[^a-z](directory|directories|folder|dir)[^a-z]*) REPLY='_files -/' ;;
