@@ -83,8 +83,16 @@ jobs:
     env:
       ZHC_REQUIRE_SANDBOX: 1
     steps:
+      # Mirrors and the runner's DNS fail now and then: try a few times
       - name: Install packages
-        run: ${{ matrix.install }}
+        env:
+          INSTALL: ${{ matrix.install }}
+        run: |
+          for i in 1 2 3; do
+            sh -ec "$INSTALL" && exit 0
+            echo "install failed (attempt $i), retrying in 20s"; sleep 20
+          done
+          exit 1
 
       - uses: actions/checkout@v4
 
